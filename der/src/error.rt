@@ -1,0 +1,71 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why an input is refused. That it is refused is proved. Which of these errors it gets is only tested.
+
+use crate::length::Length;
+use crate::Tag;
+use std::fmt;
+
+/// What reading and writing give.
+pub type Result<T> = core::result::Result<T, Error>;
+
+/// What went wrong, with the names of the crate `der`
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum ErrorKind {
+    /// A date or a time that doesn't exist, or one out of range
+    DateTime,
+    /// The input ends before the value does.
+    Incomplete { expected_len: Length, actual_len: Length },
+    /// A length of the indefinite form, which DER doesn't allow
+    IndefiniteLength,
+    /// The content has a length that the type can't have.
+    Length { tag: Tag },
+    /// The content isn't written in its one form.
+    Noncanonical { tag: Tag },
+    /// An object identifier that isn't well formed
+    OidMalformed,
+    /// The items of a SET OF aren't in the order of their encodings.
+    SetOrdering,
+    /// A length that doesn't fit into 32 bits
+    Overflow,
+    /// A length in the long form that could be shorter, or of more than four bytes
+    Overlength,
+    /// A tag number that isn't well formed
+    TagNumberInvalid,
+    /// Another tag than the one expected
+    TagUnexpected { expected: Option<Tag>, actual: Tag },
+    /// A first byte that is no tag that DER knows
+    TagUnknown { byte: u8 },
+    /// Bytes follow the value.
+    TrailingData { decoded: Length, remaining: Length },
+    /// Text that isn't UTF-8
+    Utf8,
+    /// The content is out of the range of the type.
+    Value { tag: Tag },
+}
+
+/// An error, as the crate gives it but without the position
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct Error {
+    kind: ErrorKind,
+}
+
+impl Error {
+    #[inline]
+    pub fn new(kind: ErrorKind) -> Error {
+        Error { kind }
+    }
+
+    /// What went wrong
+    #[inline]
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.kind)
+    }
+}

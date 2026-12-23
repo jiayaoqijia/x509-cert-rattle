@@ -1,0 +1,307 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- DER, the Distinguished Encoding Rules of ASN.1: ITU-T X.690, sections 8, 10 and 11. Each value is written as its
+-- identifier (the tag), the length of its content and the content. Each value has one encoding: lengths and integers
+-- have no leading zero, a length is in the short form where it can be, and the items of a SET OF are in order.
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.core.specs.Text.Utf8 use IsUtf8 as is_utf8
+from Rattle.der.types use
+    Application, BitString, BmpString, Boolean, ContextSpecific, Enumerated, GeneralString, GeneralizedTime, Ia5String,
+    Integer, Null, NumericString, ObjectIdentifier, OctetString, PrintableString, Private, Real, RelativeOid, Sequence,
+    Set, Tag, TeletexString, UtcTime, Utf8String, VideotexString, VisibleString
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+
+-- ---- Numbers
+
+-- How many bits it takes to write a number, and how many bytes
+abbrev pub bit_length : ℕ → ℕ
+bit_length x = cond (eqb x 0) 0 (log2 x + 1)
+
+abbrev pub byte_length : ℕ → ℕ
+byte_length x = (bit_length x + 7) / 8
+
+-- A number's bytes without leading zeros, the highest first. 0 has none. This is for numbers below 2 ^ 256.
+abbrev pub shortest : ℕ → List ℕ
+shortest number = drop (32 - byte_length number) (big_endian 32 number)
+
+-- ---- Identifiers: X.690 8.1.2
+
+-- `count` groups of seven bits, the highest first. All but the last have the top bit set.
+abbrev pub septets : (count n : ℕ) → List ℕ
+septets zero _ = []
+septets (suc count) n = (n / 2 ^ (7 * count) % 128 + cond (eqb count 0) 0 128) ∷ septets count n
+
+-- How many groups of seven bits a number of 32 bits takes
+abbrev pub groups : ℕ → ℕ
+groups n = cond (ltb n (2 ^ 7)) 1 (cond (ltb n (2 ^ 14)) 2 (cond (ltb n (2 ^ 21)) 3 (cond (ltb n (2 ^ 28)) 4 5)))
+
+-- A number in groups of seven bits, without a leading empty group
+abbrev pub base128 : ℕ → List ℕ
+base128 n = septets (groups n) n
+
+-- The identifier of a tag of a class other than UNIVERSAL: the class in the two top bits, then the bit that says it is
+-- constructed, then the number if it is below 31. Else that is 31, and the number follows in groups of seven bits.
+abbrev pub numbered_rest : ℕ → List ℕ
+numbered_rest number = cond (ltb number 31) [] (base128 number)
+
+abbrev pub numbered : (class : ℕ) (constructed : Bool) (number : ℕ) → List ℕ
+numbered class constructed number =
+    (class + cond constructed 0x20 0 + cond (ltb number 31) number 31) ∷ numbered_rest number
+
+-- The identifier of each tag. A tag of the class UNIVERSAL is one byte. The crate knows only these.
+abbrev pub identifier : Tag → List ℕ
+identifier Boolean = [ 0x01 ]
+identifier Integer = [ 0x02 ]
+identifier BitString = [ 0x03 ]
+identifier OctetString = [ 0x04 ]
+identifier Null = [ 0x05 ]
+identifier ObjectIdentifier = [ 0x06 ]
+identifier Real = [ 0x09 ]
+identifier Enumerated = [ 0x0A ]
+identifier Utf8String = [ 0x0C ]
+identifier RelativeOid = [ 0x0D ]
+identifier Sequence = [ 0x30 ]
+identifier Set = [ 0x31 ]
+identifier NumericString = [ 0x12 ]
+identifier PrintableString = [ 0x13 ]
+identifier TeletexString = [ 0x14 ]
+identifier VideotexString = [ 0x15 ]
+identifier Ia5String = [ 0x16 ]
+identifier UtcTime = [ 0x17 ]
+identifier GeneralizedTime = [ 0x18 ]
+identifier VisibleString = [ 0x1A ]
+identifier GeneralString = [ 0x1B ]
+identifier BmpString = [ 0x1E ]
+identifier (Application constructed number) = numbered 0x40 constructed number.field-0
+identifier (ContextSpecific constructed number) = numbered 0x80 constructed number.field-0
+identifier (Private constructed number) = numbered 0xC0 constructed number.field-0
+
+-- The number of a tag, which for a tag of another class than UNIVERSAL has 32 bits
+abbrev pub tag_number : Tag → ℕ
+tag_number (Application _ number) = number.field-0
+tag_number (ContextSpecific _ number) = number.field-0
+tag_number (Private _ number) = number.field-0
+tag_number _ = 0
+
+-- The number of a tag in its class
+abbrev pub number_in_class : Tag → ℕ
+number_in_class Boolean = 1
+number_in_class Integer = 2
+number_in_class BitString = 3
+number_in_class OctetString = 4
+number_in_class Null = 5
+number_in_class ObjectIdentifier = 6
+number_in_class Real = 9
+number_in_class Enumerated = 10
+number_in_class Utf8String = 12
+number_in_class RelativeOid = 13
+number_in_class Sequence = 16
+number_in_class Set = 17
+number_in_class NumericString = 18
+number_in_class PrintableString = 19
+number_in_class TeletexString = 20
+number_in_class VideotexString = 21
+number_in_class Ia5String = 22
+number_in_class UtcTime = 23
+number_in_class GeneralizedTime = 24
+number_in_class VisibleString = 26
+number_in_class GeneralString = 27
+number_in_class BmpString = 30
+number_in_class (Application _ number) = number.field-0
+number_in_class (ContextSpecific _ number) = number.field-0
+number_in_class (Private _ number) = number.field-0
+
+-- Whether a tag is of the class CONTEXT-SPECIFIC
+abbrev pub is_context : Tag → Bool
+is_context (ContextSpecific _ _) = true
+is_context _ = false
+
+-- A tag that the code can hold
+abbrev pub ValidTag : Tag → Type 0
+ValidTag tag = tag_number tag < 2 ^ 32
+
+-- Whether a value of the tag is made of other values
+abbrev pub constructed : Tag → Bool
+constructed Sequence = true
+constructed Set = true
+constructed (Application c _) = c
+constructed (ContextSpecific c _) = c
+constructed (Private c _) = c
+constructed _ = false
+
+-- ---- Lengths: X.690 8.1.3 and 10.1
+
+-- Below 128 the length is one byte. Else the first byte is 128 and the count of the bytes that follow, which are the
+-- length without leading zeros. A length has 32 bits.
+abbrev pub length_bytes : ℕ → List ℕ
+length_bytes size = cond (ltb size 0x80) [ size ] ((0x80 + byte_length size) ∷ shortest size)
+
+-- ---- A whole value
+
+-- Tag, length, content
+abbrev pub tlv : Tag → List ℕ → List ℕ
+tlv tag content = identifier tag ++ length_bytes (length content) ++ content
+
+-- ---- Contents of the types
+
+-- BOOLEAN: X.690 11.1
+abbrev pub boolean : Bool → List ℕ
+boolean b = cond b [ 0xFF ] [ 0x00 ]
+
+-- INTEGER: X.690 8.3. A number from 0 on is its bytes without zeros in front, with a 0 in front if the first is from
+-- 0x80 on. 0 is one 0. This is for numbers below 2 ^ 256.
+abbrev pub needs_zero : ℕ → Bool
+needs_zero n = eqb n 0 || leb 0x80 (get_or (shortest n) 0 0)
+
+abbrev pub unsigned : ℕ → List ℕ
+unsigned n = cond (needs_zero n) (0 ∷ shortest n) (shortest n)
+
+-- The bytes of an INTEGER are its one shortest form: there is at least one, and the first nine bits aren't all the same.
+abbrev pub minimal : List ℕ → Bool
+minimal [] = false
+minimal (_ ∷ []) = true
+minimal (first ∷ second ∷ _) = not ((eqb first 0 && ltb second 0x80) || (eqb first 0xFF && leb 0x80 second))
+
+-- The content of an INTEGER that is from 0 on: minimal, and the first bit isn't set
+abbrev pub is_unsigned : List ℕ → Bool
+is_unsigned [] = false
+is_unsigned (first ∷ rest) = minimal (first ∷ rest) && ltb first 0x80
+
+-- The bytes of a number from 0 on, without the 0 in front that the encoding needs when the first byte is from 0x80 on
+abbrev pub strip_zero : List ℕ → List ℕ
+strip_zero [] = []
+strip_zero (x ∷ []) = [ x ]
+strip_zero (x ∷ y ∷ rest) = cond (eqb x 0) (y ∷ rest) (x ∷ y ∷ rest)
+
+-- UTF8String: the bytes are UTF-8.
+abbrev pub IsUtf8 : List ℕ → Type 0
+IsUtf8 bytes = is_utf8 bytes
+
+-- BIT STRING: X.690 8.6 and 11.2. The first byte counts the bits of the last byte that aren't used, from 0 to 7. With
+-- no bytes it is 0, and the unused bits are 0.
+abbrev pub bit_string_ok : (unused : ℕ) (bytes : List ℕ) → Bool
+bit_string_ok unused bytes =
+    cond (eqb (length bytes) 0) (eqb unused 0) (leb unused 7 && eqb (get_or bytes (length bytes - 1) 0 % 2 ^ unused) 0)
+
+-- OBJECT IDENTIFIER: X.690 8.19. The first byte holds the first two arcs as 40 times the first and the second, with the
+-- first from 0 to 2: the crate takes this one byte, so it is at most 119. Each other arc is a number in groups of seven
+-- bits without a leading empty group, of 32 bits at most. The crate takes at most 39 bytes.
+abbrev pub arcs_ok : (value : ℕ) (start : Bool) → List ℕ → Bool
+arcs_ok _ start [] = start
+arcs_ok value start (byte ∷ rest) =
+    not (start && eqb byte 0x80) && ltb (value * 128 + byte % 128) (2 ^ 32)
+    && cond (ltb byte 0x80) (arcs_ok 0 true rest) (arcs_ok (value * 128 + byte % 128) false rest)
+
+abbrev pub oid_ok : List ℕ → Bool
+oid_ok [] = false
+oid_ok (root ∷ rest) = leb root 119 && leb (length rest) 38 && arcs_ok 0 true rest
+
+-- PrintableString: X.680 41.4. Letters, digits, the space and ' ( ) + , - . / : = ?
+abbrev pub printable : ℕ → Bool
+printable b =
+    (leb 0x41 b && leb b 0x5A) || (leb 0x61 b && leb b 0x7A) || (leb 0x30 b && leb b 0x39)
+    || eqb b 0x20 || eqb b 0x27 || eqb b 0x28 || eqb b 0x29 || eqb b 0x2B || eqb b 0x2C || eqb b 0x2D
+    || eqb b 0x2E || eqb b 0x2F || eqb b 0x3A || eqb b 0x3D || eqb b 0x3F
+
+abbrev pub all_printable : List ℕ → Bool
+all_printable [] = true
+all_printable (b ∷ rest) = printable b && all_printable rest
+
+-- IA5String: bytes below 0x80
+abbrev pub all_ia5 : List ℕ → Bool
+all_ia5 [] = true
+all_ia5 (b ∷ rest) = ltb b 0x80 && all_ia5 rest
+
+-- ---- Times: X.690 11.7 and 11.8, and RFC 5280 4.1.2.5. Seconds are there, there are no fractions, and the zone is Z.
+
+abbrev pub digit : ℕ → Bool
+digit b = leb 0x30 b && leb b 0x39
+
+abbrev pub two : ℕ → ℕ → ℕ
+two hi lo = (hi - 0x30) * 10 + (lo - 0x30)
+
+abbrev pub leap : ℕ → Bool
+leap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)
+
+abbrev pub days_in : (year month : ℕ) → ℕ
+days_in year month =
+    cond (eqb month 2) (cond (leap year) 29 28)
+      (cond (eqb month 4 || eqb month 6 || eqb month 9 || eqb month 11) 30 31)
+
+-- A date and time that the crate's `DateTime` holds: from 1970 to 9999
+abbrev pub date_ok : (year month day hour minute second : ℕ) → Bool
+date_ok year month day hour minute second =
+    leb 1970 year && leb year 9999 && leb 1 month && leb month 12 && leb 1 day && leb day (days_in year month)
+    && leb hour 23 && leb minute 59 && leb second 59
+
+-- UTCTime is YYMMDDHHMMSSZ, with YY from 50 on in the 1900s and below that in the 2000s.
+abbrev pub utc_year : ℕ → ℕ
+utc_year yy = cond (leb 50 yy) (1900 + yy) (2000 + yy)
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at bytes i = get_or bytes i 0
+
+abbrev pub digits_to : List ℕ → ℕ → Bool
+digits_to _ zero = true
+digits_to bytes (suc count) = digits_to bytes count && digit (at bytes count)
+
+abbrev pub utc_ok : List ℕ → Bool
+utc_ok b =
+    eqb (length b) 13 && digits_to b 12 && eqb (at b 12) 0x5A
+    && date_ok (utc_year (two (at b 0) (at b 1))) (two (at b 2) (at b 3)) (two (at b 4) (at b 5))
+         (two (at b 6) (at b 7)) (two (at b 8) (at b 9)) (two (at b 10) (at b 11))
+
+-- GeneralizedTime is YYYYMMDDHHMMSSZ.
+abbrev pub generalized_ok : List ℕ → Bool
+generalized_ok b =
+    eqb (length b) 15 && digits_to b 14 && eqb (at b 14) 0x5A
+    && date_ok (two (at b 0) (at b 1) * 100 + two (at b 2) (at b 3)) (two (at b 4) (at b 5)) (two (at b 6) (at b 7))
+         (two (at b 8) (at b 9)) (two (at b 10) (at b 11)) (two (at b 12) (at b 13))
+
+-- ---- SET OF: X.690 11.6. The encodings of the items are in order, byte by byte, a shorter one first if it begins
+-- the other. Equal ones may follow each other.
+
+abbrev pub bytes_le : List ℕ → List ℕ → Bool
+bytes_le [] _ = true
+bytes_le (_ ∷ _) [] = false
+bytes_le (x ∷ xs) (y ∷ ys) = ltb x y || (eqb x y && bytes_le xs ys)
+
+abbrev pub sorted : List (List ℕ) → Bool
+sorted [] = true
+sorted (_ ∷ []) = true
+sorted (a ∷ b ∷ rest) = bytes_le a b && sorted (b ∷ rest)
+
+-- ---- Reading a tag: no other valid tag has an identifier with which `input` begins.
+
+abbrev pub Only_tag : (input : List ℕ) (tag : Tag) (after : List ℕ) → Type 0
+Only_tag input tag after =
+    (other : Tag) (rest : List ℕ) → ValidTag other → input ≡ identifier other ++ rest → (tag ≡ other) × (after ≡ rest)
+
+-- ---- The contents of the types, and which values each has
+
+-- Every value
+abbrev pub any_fits : {A : Type 0} → A → Type 0
+any_fits _ = ⊤
+
+-- NULL has no content.
+abbrev pub null_content : {A : Type 0} → A → List ℕ
+null_content _ = []
+
+-- An OCTET STRING is its bytes.
+abbrev pub bytes_content : List ℕ → List ℕ
+bytes_content bytes = bytes
+
+-- A BIT STRING is the count of its unused bits, then its bytes.
+abbrev pub bit_string_content : ℕ × List ℕ → List ℕ
+bit_string_content it = it.0 ∷ it.1
+
+abbrev pub bit_string_fits : ℕ × List ℕ → Type 0
+bit_string_fits it = bit_string_ok it.0 it.1 ≡ true

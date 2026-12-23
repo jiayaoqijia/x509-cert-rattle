@@ -1,0 +1,181 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing and reading the fields of AlgorithmIdentifier and SubjectPublicKeyInfo one after the other
+
+from RattleGenerated.Prelude use ThisTarget
+mod Structs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Result, Some, false, true, ◌↔◌, inl, inr
+use Rattle.spki.crate.needs as needs
+from Rattle.der.specs use optional_encoding, tlv
+from Rattle.spki.specs use
+    algorithm_content, algorithm_encoding, any_encoding, bits_encoding, oid_encoding, spki_content
+from Rattle.spki.specs.Lemmas use algorithm_read, parameters_some, spki_read
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A value that was written was appended, since it was short enough.
+appended : {A E : Type 0} (r : Result A E) (old new bytes : List ℕ) →
+    ((it : A) → r ≡ Ok it → (new ≡ old ++ bytes) × (length bytes < 2 ^ 32)) →
+    ((error : E) → r ≡ Err error → (new ≡ old) × (2 ^ 32 ≤ length bytes)) → length bytes < 2 ^ 32 →
+    new ≡ old ++ bytes
+appended (Ok it) old new bytes ok _ _ = (ok it refl).0
+appended (Err error) old new bytes _ failed small = absurd (omega only (small, (failed error refl).1))
+
+-- A reader that isn't finished has bytes left.
+left : (b : Bool) (r : List ℕ) → (b ≡ true) ↔ (r ≡ []) → b ≡ false → r ≡ [] → ⊥
+left b r finished off empty = absurd (cc (finished.1 empty, off))
+
+-- ---- AlgorithmIdentifier
+
+pub impl-EncodeValue-for-AlgorithmIdentifierRef-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-AlgorithmIdentifierRef-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-AlgorithmIdentifierRef-a-encode_value-returns known =
+    let a = known.args.self.now in
+    let x = oid_encoding a.oid in
+    let y = optional_encoding any_encoding a.parameters in
+    let small : length (x ++ y) < 2 ^ 32 = known.requires in
+    let sizes = length-append x y in
+    let first = appended known.encode.result known.args.out.old known.borrow-encode.new x known.encode.ensures.ok
+      known.encode.ensures.error (omega only (small, sizes)) in
+    let second = appended known.encode-2.result known.borrow-encode.new known.args.out.new y
+      known.encode-2.ensures.ok known.encode-2.ensures.error (omega only (small, sizes)) in
+    second ∙ ap (λ o. o ++ y) first ∙ append_assoc known.args.out.old x y
+
+pub impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-decode {𝓁} :
+    needs.impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-decode-goal {𝓁}
+impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-decode known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let r0 = known.in_ok-reader.field-0 in
+    let r1 = known.borrow-decode.new in
+    let tail = optional_encoding any_encoding it.parameters in
+    let start : r0 ≡ oid_encoding it.oid ++ tail = known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+    let rest = (known.decode-oid.ensures.only known.in_ok-oid.field-0 known.in_ok-oid.is it.oid tail fits.0 start).1 in
+    let full = left known.is_finished.result r1 known.is_finished.ensures.value known.if-is_finished.is in
+    let p = parameters_some it.parameters r1 fits.1 rest full in
+    (known.decode.ensures.missing known.in_err-decode.field-0 known.in_err-decode.is).1 p.0 [] p.2 p.3
+}
+
+pub impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-finish {𝓁} :
+    needs.impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-finish-goal {𝓁}
+impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let failed = known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is in
+    elim known.if-is_finished.branch [
+        inl way ↦ failed (way.reader-is ∙ known.is_finished.ensures.value.0 way.if-is_finished.is)
+      | inr way ↦
+          let r0 = known.in_ok-reader.field-0 in
+          let r1 = known.borrow-decode.new in
+          let tail = optional_encoding any_encoding it.parameters in
+          let start : r0 ≡ oid_encoding it.oid ++ tail = known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+          let rest =
+            (known.decode-oid.ensures.only known.in_ok-oid.field-0 known.in_ok-oid.is it.oid tail fits.0 start).1 in
+          let full = left known.is_finished.result r1 known.is_finished.ensures.value way.if-is_finished.is in
+          let p = parameters_some it.parameters r1 fits.1 rest full in
+          let only = way.decode.ensures.only way.in_ok-decode.field-0 way.in_ok-decode.is p.0 [] p.2 p.3 in
+          failed (way.reader-is ∙ only.1)
+    ]
+}
+
+pub impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns {𝓁} :
+    needs.impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns-goal {𝓁}
+impl-DecodeValue-a-for-AlgorithmIdentifierRef-a-decode_value-returns known = record {
+  missing = λ _ is. absurd (cc is);
+  found = λ it is.
+    let oid = known.in_ok-oid.field-0 in
+    let oid_is : it.oid ≡ oid = cc is in
+    let parameters_is : it.parameters ≡ known.if-is_finished.parameters = cc is in
+    let found = known.decode-oid.ensures.found oid known.in_ok-oid.is in
+    let r0_is : known.args.content.now ≡ known.in_ok-reader.field-0 =
+      sym (known.new-reader.ensures.ok known.in_ok-reader.field-0 known.in_ok-reader.is) in
+    let small : length known.args.content.now < 2 ^ 32 = omega only (known.if-len.is, known.len.ensures.value) in
+    elim known.if-is_finished.branch [
+        inl way ↦
+          let empty = known.is_finished.ensures.value.0 way.if-is_finished.is in
+          algorithm_read known.args.content.now oid None it oid_is (parameters_is ∙ way.parameters-is) found.0 tt small
+            (r0_is ∙ found.1 ∙ ap (λ r. oid_encoding oid ++ r) empty)
+      | inr way ↦
+          let p = way.in_ok-decode.field-0 in
+          let any = way.decode.ensures.found p way.in_ok-decode.is in
+          let finished = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+          let tail : known.borrow-decode.new ≡ any_encoding p =
+            any.1 ∙ ap (λ r. any_encoding p ++ r) (sym way.reader-is ∙ finished) ∙ append-nil (any_encoding p) in
+          algorithm_read known.args.content.now oid (Some p) it oid_is (parameters_is ∙ way.parameters-is) found.0
+            any.0 small (r0_is ∙ found.1 ∙ ap (λ r. oid_encoding oid ++ r) tail)
+    ]
+}
+
+-- ---- SubjectPublicKeyInfo
+
+pub impl-EncodeValue-for-SubjectPublicKeyInfoRef-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-SubjectPublicKeyInfoRef-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-SubjectPublicKeyInfoRef-a-encode_value-returns known =
+    let s = known.args.self.now in
+    let x = algorithm_encoding s.algorithm in
+    let y = bits_encoding s.subject_public_key in
+    let small : length (x ++ y) < 2 ^ 32 = known.requires in
+    let sizes = length-append x y in
+    let first = appended known.encode.result known.args.out.old known.borrow-encode.new x known.encode.ensures.ok
+      known.encode.ensures.error (omega only (small, sizes)) in
+    let second = appended known.encode-2.result known.borrow-encode.new known.args.out.new y
+      known.encode-2.ensures.ok known.encode-2.ensures.error (omega only (small, sizes)) in
+    second ∙ ap (λ o. o ++ y) first ∙ append_assoc known.args.out.old x y
+
+pub impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-subject_public_key
+    {𝓁} :
+    needs.impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-subject_public_key-goal
+      {𝓁}
+impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-subject_public_key known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let r0 = known.in_ok-reader.field-0 in
+    let tail = bits_encoding it.subject_public_key in
+    let start : r0 ≡ algorithm_encoding it.algorithm ++ tail =
+      known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+    let rest = (known.decode-algorithm.ensures.only known.in_ok-algorithm.field-0 known.in_ok-algorithm.is
+      it.algorithm tail fits.0 start).1 in
+    (known.decode-subject_public_key.ensures.missing known.in_err-subject_public_key.field-0
+      known.in_err-subject_public_key.is).1 it.subject_public_key [] fits.1 (rest ∙ sym (append-nil tail))
+}
+
+pub impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-finish {𝓁} :
+    needs.impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-finish-goal {𝓁}
+impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let r0 = known.in_ok-reader.field-0 in
+    let tail = bits_encoding it.subject_public_key in
+    let start : r0 ≡ algorithm_encoding it.algorithm ++ tail =
+      known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+    let rest = (known.decode-algorithm.ensures.only known.in_ok-algorithm.field-0 known.in_ok-algorithm.is
+      it.algorithm tail fits.0 start).1 in
+    let only = known.decode-subject_public_key.ensures.only known.in_ok-subject_public_key.field-0
+      known.in_ok-subject_public_key.is it.subject_public_key [] fits.1 (rest ∙ sym (append-nil tail)) in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is only.1
+}
+
+pub impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns {𝓁} :
+    needs.impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns-goal {𝓁}
+impl-DecodeValue-a-for-SubjectPublicKeyInfoRef-a-decode_value-returns known = record {
+  missing = λ _ is. absurd (cc is);
+  found = λ it is.
+    let algorithm = known.in_ok-algorithm.field-0 in
+    let key = known.in_ok-subject_public_key.field-0 in
+    let algorithm_is : it.algorithm ≡ algorithm = cc is in
+    let key_is : it.subject_public_key ≡ key = cc is in
+    let first = known.decode-algorithm.ensures.found algorithm known.in_ok-algorithm.is in
+    let second = known.decode-subject_public_key.ensures.found key known.in_ok-subject_public_key.is in
+    let finished = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let r0_is : known.args.content.now ≡ known.in_ok-reader.field-0 =
+      sym (known.new-reader.ensures.ok known.in_ok-reader.field-0 known.in_ok-reader.is) in
+    let small : length known.args.content.now < 2 ^ 32 = omega only (known.if-len.is, known.len.ensures.value) in
+    let tail : known.borrow-decode.new ≡ bits_encoding key =
+      second.1 ∙ ap (λ r. bits_encoding key ++ r) finished ∙ append-nil (bits_encoding key) in
+    spki_read known.args.content.now algorithm key it algorithm_is key_is first.0 second.0 small
+      (r0_is ∙ first.1 ∙ ap (λ r. algorithm_encoding algorithm ++ r) tail)
+}

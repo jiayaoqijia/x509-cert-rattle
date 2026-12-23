@@ -1,0 +1,226 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The encodings of the types of RFC 5280, section 4.1:
+--
+--   AttributeTypeAndValue ::= SEQUENCE { type OBJECT IDENTIFIER, value ANY }
+--   RelativeDistinguishedName ::= SET OF AttributeTypeAndValue
+--   Name ::= SEQUENCE OF RelativeDistinguishedName
+--   Time ::= CHOICE { utcTime UTCTime, generalTime GeneralizedTime }
+--   Validity ::= SEQUENCE { notBefore Time, notAfter Time }
+--   Extension ::= SEQUENCE { extnID OBJECT IDENTIFIER, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ◌≡◌
+from Rattle.der.specs use Maybe, bit_string_content, bit_string_fits, constructed, context_tag, explicit_encoding,
+    identifier, implicit_encoding, minimal, optional_encoding, unsigned
+from Rattle.der.specs use
+    Each, Fixed_fits, Small, all_of, any_fits, boolean, bytes_content, fixed_encoding, generalized_ok, sorted, tlv, utc_ok
+from Rattle.der.types use BitString, Boolean, GeneralizedTime, Integer, OctetString, Sequence, Set, Tag, UtcTime
+from Rattle.der.specs.Lemmas.Lengths use tlv_some
+from Rattle.spki.specs use algorithm_encoding, algorithm_whole_fits, any_encoding, oid_encoding, oid_fits, spki_encoding,
+    spki_whole_fits
+from Rattle.spki.specs use any_fits as value_fits
+from Rattle.x509.types use
+    AttributeTypeAndValue, BasicConstraints, Certificate, Extension, General, SerialNumber, TbsCertificate, Time, Utc, V1, V2, V3, Validity,
+    Version
+from native.List use length
+from std.List use List, [], map, ◌++◌
+
+-- ---- Names
+
+abbrev pub atv_content : AttributeTypeAndValue → List ℕ
+atv_content a = oid_encoding a.oid ++ any_encoding a.value
+
+abbrev pub atv_parts_fits : AttributeTypeAndValue → Type 0
+atv_parts_fits a = oid_fits a.oid × value_fits a.value
+
+abbrev pub atv_encoding : AttributeTypeAndValue → List ℕ
+atv_encoding = fixed_encoding Sequence atv_content
+
+abbrev pub atv_fits : AttributeTypeAndValue → Type 0
+atv_fits = Fixed_fits Sequence atv_content atv_parts_fits
+
+abbrev pub rdn_encoding : List AttributeTypeAndValue → List ℕ
+rdn_encoding items = tlv Set (all_of atv_encoding items)
+
+abbrev pub rdn_fits : List AttributeTypeAndValue → Type 0
+rdn_fits items =
+    Each atv_fits items × (sorted (map atv_encoding items) ≡ true) × (length (tlv Set (all_of atv_encoding items)) < 2 ^ 32)
+
+abbrev pub Name : Type 0
+Name = List (List AttributeTypeAndValue)
+
+abbrev pub name_encoding : Name → List ℕ
+name_encoding names = tlv Sequence (all_of rdn_encoding names)
+
+abbrev pub name_fits : Name → Type 0
+name_fits names = Each rdn_fits names × (length (tlv Sequence (all_of rdn_encoding names)) < 2 ^ 32)
+
+-- ---- Times
+
+abbrev pub time_encoding : Time → List ℕ
+time_encoding (Utc t) = fixed_encoding UtcTime bytes_content t
+time_encoding (General t) = fixed_encoding GeneralizedTime bytes_content t
+
+abbrev pub time_fits : Time → Type 0
+time_fits (Utc t) = Fixed_fits UtcTime bytes_content (λ it. utc_ok it ≡ true) t
+time_fits (General t) = Fixed_fits GeneralizedTime bytes_content (λ it. generalized_ok it ≡ true) t
+
+abbrev pub validity_content : Validity → List ℕ
+validity_content v = time_encoding v.not_before ++ time_encoding v.not_after
+
+abbrev pub validity_parts_fits : Validity → Type 0
+validity_parts_fits v = time_fits v.not_before × time_fits v.not_after
+
+abbrev pub validity_encoding : Validity → List ℕ
+validity_encoding = fixed_encoding Sequence validity_content
+
+abbrev pub validity_fits : Validity → Type 0
+validity_fits = Fixed_fits Sequence validity_content validity_parts_fits
+
+-- ---- Extensions
+
+-- `critical` is written only when it is TRUE: DER leaves out a value that is the DEFAULT.
+abbrev pub critical_encoding : Bool → List ℕ
+critical_encoding true = fixed_encoding Boolean boolean true
+critical_encoding false = []
+
+abbrev pub octets_encoding : List ℕ → List ℕ
+octets_encoding = fixed_encoding OctetString bytes_content
+
+abbrev pub octets_fits : List ℕ → Type 0
+octets_fits = Fixed_fits OctetString bytes_content any_fits
+
+abbrev pub extension_content : Extension → List ℕ
+extension_content e = oid_encoding e.extn_id ++ (critical_encoding e.critical ++ octets_encoding e.extn_value)
+
+abbrev pub extension_parts_fits : Extension → Type 0
+extension_parts_fits e = oid_fits e.extn_id × octets_fits e.extn_value
+
+abbrev pub extension_encoding : Extension → List ℕ
+extension_encoding = fixed_encoding Sequence extension_content
+
+abbrev pub extension_fits : Extension → Type 0
+extension_fits = Fixed_fits Sequence extension_content extension_parts_fits
+
+-- ---- The certificate
+
+-- The rest of an encoding doesn't start with the tag.
+abbrev pub NotStart : Tag → List ℕ → Type 0
+NotStart tag rest = (x : List ℕ) → rest ≡ identifier tag ++ x → ⊥
+
+abbrev pub version_number : Version → Option ℕ
+version_number V1 = None
+version_number V2 = Some 1
+version_number V3 = Some 2
+
+abbrev pub u8_encoding : ℕ → List ℕ
+u8_encoding = fixed_encoding Integer unsigned
+
+abbrev pub u8_fits : ℕ → Type 0
+u8_fits = Fixed_fits Integer unsigned (λ it. it < 2 ^ 8)
+
+abbrev pub version_encoding : Version → List ℕ
+version_encoding v = optional_encoding (explicit_encoding 0 u8_encoding) (version_number v)
+
+abbrev pub version_fits : Version → Type 0
+version_fits v = Maybe u8_fits (version_number v)
+
+abbrev pub serial_encoding : SerialNumber → List ℕ
+serial_encoding s = fixed_encoding Integer bytes_content s.value
+
+abbrev pub serial_fits : SerialNumber → Type 0
+serial_fits s = Fixed_fits Integer bytes_content (λ it. minimal it ≡ true) s.value × (length s.value ≤ 21)
+
+abbrev pub bits_encoding : ℕ → Option (ℕ × List ℕ) → List ℕ
+bits_encoding number = optional_encoding (implicit_encoding number BitString bit_string_content)
+
+abbrev pub bits_fits : ℕ → Option (ℕ × List ℕ) → Type 0
+bits_fits number = Maybe (Fixed_fits (context_tag (constructed BitString) number) bit_string_content bit_string_fits)
+
+abbrev pub full_bits_encoding : ℕ × List ℕ → List ℕ
+full_bits_encoding = fixed_encoding BitString bit_string_content
+
+abbrev pub full_bits_fits : ℕ × List ℕ → Type 0
+full_bits_fits = Fixed_fits BitString bit_string_content bit_string_fits
+
+abbrev pub extension_list_encoding : List Extension → List ℕ
+extension_list_encoding items = tlv Sequence (all_of extension_encoding items)
+
+abbrev pub extension_list_fits : List Extension → Type 0
+extension_list_fits items = Each extension_fits items × (length (tlv Sequence (all_of extension_encoding items)) < 2 ^ 32)
+
+abbrev pub extensions_encoding : Option (List Extension) → List ℕ
+extensions_encoding = optional_encoding (explicit_encoding 3 extension_list_encoding)
+
+abbrev pub extensions_fits : Option (List Extension) → Type 0
+extensions_fits = Maybe extension_list_fits
+
+abbrev pub tbs_content : TbsCertificate → List ℕ
+tbs_content t =
+    version_encoding t.version ++ (serial_encoding t.serial_number ++ (algorithm_encoding t.signature
+    ++ (name_encoding t.issuer ++ (validity_encoding t.validity ++ (name_encoding t.subject
+    ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id
+    ++ (bits_encoding 2 t.subject_unique_id ++ extensions_encoding t.extensions))))))))
+
+abbrev pub tbs_parts_fits : TbsCertificate → Type 0
+tbs_parts_fits t =
+    version_fits t.version × serial_fits t.serial_number × algorithm_whole_fits t.signature × name_fits t.issuer
+    × validity_fits t.validity × name_fits t.subject × spki_whole_fits t.subject_public_key_info
+    × bits_fits 1 t.issuer_unique_id × bits_fits 2 t.subject_unique_id × extensions_fits t.extensions
+
+abbrev pub tbs_encoding : TbsCertificate → List ℕ
+tbs_encoding = fixed_encoding Sequence tbs_content
+
+abbrev pub tbs_fits : TbsCertificate → Type 0
+tbs_fits = Fixed_fits Sequence tbs_content tbs_parts_fits
+
+abbrev pub certificate_content : Certificate → List ℕ
+certificate_content c =
+    tbs_encoding c.tbs_certificate ++ (algorithm_encoding c.signature_algorithm ++ full_bits_encoding c.signature)
+
+abbrev pub certificate_parts_fits : Certificate → Type 0
+certificate_parts_fits c =
+    tbs_fits c.tbs_certificate × algorithm_whole_fits c.signature_algorithm × full_bits_fits c.signature
+
+abbrev pub certificate_encoding : Certificate → List ℕ
+certificate_encoding = fixed_encoding Sequence certificate_content
+
+abbrev pub certificate_fits : Certificate → Type 0
+certificate_fits = Fixed_fits Sequence certificate_content certificate_parts_fits
+
+-- ---- Extensions
+
+abbrev pub any_bool : Bool → Type 0
+any_bool _ = ⊤
+
+abbrev pub small_encoding : Option ℕ → List ℕ
+small_encoding = optional_encoding u8_encoding
+
+abbrev pub small_fits : Option ℕ → Type 0
+small_fits = Maybe u8_fits
+
+abbrev pub basic_content : BasicConstraints → List ℕ
+basic_content b = critical_encoding b.ca ++ small_encoding b.path_len_constraint
+
+abbrev pub basic_parts_fits : BasicConstraints → Type 0
+basic_parts_fits b = any_bool b.ca × small_fits b.path_len_constraint
+
+abbrev pub basic_encoding : BasicConstraints → List ℕ
+basic_encoding = fixed_encoding Sequence basic_content
+
+abbrev pub basic_fits : BasicConstraints → Type 0
+basic_fits = Fixed_fits Sequence basic_content basic_parts_fits
+
+-- What `Decode` needs of every type: a value that fits is short enough, and its encoding isn't empty.
+pub time_small : (it : Time) → time_fits it → length (time_encoding it) < 2 ^ 32
+time_small (Utc _) fits = fits.1
+time_small (General _) fits = fits.1
+
+pub time_some : (it : Time) → 0 < length (time_encoding it)
+time_some (Utc t) = tlv_some UtcTime t
+time_some (General t) = tlv_some GeneralizedTime t

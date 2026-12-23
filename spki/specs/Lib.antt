@@ -1,0 +1,68 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- AlgorithmIdentifier and SubjectPublicKeyInfo of RFC 5280 4.1.1.2 and 4.1.2.7:
+--
+--   AlgorithmIdentifier  ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY OPTIONAL }
+--   SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING }
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.der.specs use
+    Fixed_fits, Maybe, Small, ValidTag, bit_string_content, bit_string_fits, bytes_content, fixed_encoding, oid_ok,
+    optional_encoding, tlv
+from Rattle.der.types use BitString, ObjectIdentifier, Sequence, Tag
+from Rattle.spki.types use AlgorithmIdentifierRef, SubjectPublicKeyInfoRef
+from native.List use length
+from std.Bool use true
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- ---- The fields' types, as der has them
+
+abbrev pub oid_encoding : List ℕ → List ℕ
+oid_encoding = fixed_encoding ObjectIdentifier bytes_content
+
+abbrev pub oid_fits : List ℕ → Type 0
+oid_fits = Fixed_fits ObjectIdentifier bytes_content (λ it. oid_ok it ≡ true)
+
+abbrev pub any_encoding : Tag × List ℕ → List ℕ
+any_encoding it = tlv it.0 it.1
+
+abbrev pub any_fits : Tag × List ℕ → Type 0
+any_fits it = ValidTag it.0 × (length (tlv it.0 it.1) < 2 ^ 32)
+
+abbrev pub bits_encoding : ℕ × List ℕ → List ℕ
+bits_encoding = fixed_encoding BitString bit_string_content
+
+abbrev pub bits_fits : ℕ × List ℕ → Type 0
+bits_fits = Fixed_fits BitString bit_string_content bit_string_fits
+
+-- ---- AlgorithmIdentifier
+
+abbrev pub algorithm_content : AlgorithmIdentifierRef → List ℕ
+algorithm_content a = oid_encoding a.oid ++ optional_encoding any_encoding a.parameters
+
+abbrev pub algorithm_fits : AlgorithmIdentifierRef → Type 0
+algorithm_fits a = oid_fits a.oid × Maybe any_fits a.parameters × Small (algorithm_content a)
+
+abbrev pub algorithm_encoding : AlgorithmIdentifierRef → List ℕ
+algorithm_encoding = fixed_encoding Sequence algorithm_content
+
+abbrev pub algorithm_whole_fits : AlgorithmIdentifierRef → Type 0
+algorithm_whole_fits = Fixed_fits Sequence algorithm_content algorithm_fits
+
+-- ---- SubjectPublicKeyInfo
+
+abbrev pub spki_content : SubjectPublicKeyInfoRef → List ℕ
+spki_content s = algorithm_encoding s.algorithm ++ bits_encoding s.subject_public_key
+
+abbrev pub spki_fits : SubjectPublicKeyInfoRef → Type 0
+spki_fits s = algorithm_whole_fits s.algorithm × bits_fits s.subject_public_key × Small (spki_content s)
+
+abbrev pub spki_encoding : SubjectPublicKeyInfoRef → List ℕ
+spki_encoding = fixed_encoding Sequence spki_content
+
+abbrev pub spki_whole_fits : SubjectPublicKeyInfoRef → Type 0
+spki_whole_fits = Fixed_fits Sequence spki_content spki_fits

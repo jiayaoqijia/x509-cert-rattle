@@ -1,0 +1,396 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Tags: what kind of value follows, and how its identifier is written
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::{Class, Tag, TagNumber};
+
+ghost { from native.List use drop, length, take };
+ghost { from Prim.Native.Nat use suc };
+ghost { from Rattle.der.specs use Only_tag, ValidTag, identifier, numbered };
+
+impl TagNumber {
+    #[inline]
+    pub fn new(number: u32) -> TagNumber
+        ensures { result.field-0 ≡ number }
+    {
+        TagNumber(number)
+    }
+
+    #[inline]
+    pub fn value(self) -> u32
+        ensures { result ≡ self.field-0 }
+    {
+        self.0
+    }
+}
+
+/// The tag of the class UNIVERSAL that has this identifier, if the crate knows one
+#[inline]
+fn universal(byte: u8) -> Option<Tag>
+    ensures { result ≡ specs.universal_tag byte }
+{
+    match byte {
+        0x01 => Some(Tag::Boolean),
+        0x02 => Some(Tag::Integer),
+        0x03 => Some(Tag::BitString),
+        0x04 => Some(Tag::OctetString),
+        0x05 => Some(Tag::Null),
+        0x06 => Some(Tag::ObjectIdentifier),
+        0x09 => Some(Tag::Real),
+        0x0A => Some(Tag::Enumerated),
+        0x0C => Some(Tag::Utf8String),
+        0x0D => Some(Tag::RelativeOid),
+        0x12 => Some(Tag::NumericString),
+        0x13 => Some(Tag::PrintableString),
+        0x14 => Some(Tag::TeletexString),
+        0x15 => Some(Tag::VideotexString),
+        0x16 => Some(Tag::Ia5String),
+        0x17 => Some(Tag::UtcTime),
+        0x18 => Some(Tag::GeneralizedTime),
+        0x1A => Some(Tag::VisibleString),
+        0x1B => Some(Tag::GeneralString),
+        0x1E => Some(Tag::BmpString),
+        0x30 => Some(Tag::Sequence),
+        0x31 => Some(Tag::Set),
+        _ => None,
+    }
+}
+
+impl Tag {
+    /// The class of the tag
+    #[inline]
+    pub fn class(self) -> Class {
+        match self {
+            Tag::Application { .. } => Class::Application,
+            Tag::ContextSpecific { .. } => Class::ContextSpecific,
+            Tag::Private { .. } => Class::Private,
+            _ => Class::Universal,
+        }
+    }
+
+    /// The number of the tag in its class
+    #[inline]
+    pub fn number(self) -> TagNumber
+        ensures { result.field-0 ≡ specs.number_in_class self }
+    {
+        match self {
+            Tag::Boolean => TagNumber(1),
+            Tag::Integer => TagNumber(2),
+            Tag::BitString => TagNumber(3),
+            Tag::OctetString => TagNumber(4),
+            Tag::Null => TagNumber(5),
+            Tag::ObjectIdentifier => TagNumber(6),
+            Tag::Real => TagNumber(9),
+            Tag::Enumerated => TagNumber(10),
+            Tag::Utf8String => TagNumber(12),
+            Tag::RelativeOid => TagNumber(13),
+            Tag::Sequence => TagNumber(16),
+            Tag::Set => TagNumber(17),
+            Tag::NumericString => TagNumber(18),
+            Tag::PrintableString => TagNumber(19),
+            Tag::TeletexString => TagNumber(20),
+            Tag::VideotexString => TagNumber(21),
+            Tag::Ia5String => TagNumber(22),
+            Tag::UtcTime => TagNumber(23),
+            Tag::GeneralizedTime => TagNumber(24),
+            Tag::VisibleString => TagNumber(26),
+            Tag::GeneralString => TagNumber(27),
+            Tag::BmpString => TagNumber(30),
+            Tag::Application { number, .. } => number,
+            Tag::ContextSpecific { number, .. } => number,
+            Tag::Private { number, .. } => number,
+        }
+    }
+
+    /// Whether a value of this tag is made of other values
+    #[inline]
+    pub fn is_constructed(self) -> bool
+        ensures { result ≡ specs.constructed self }
+    {
+        match self {
+            Tag::Sequence => true,
+            Tag::Set => true,
+            Tag::Application { constructed, .. } => constructed,
+            Tag::ContextSpecific { constructed, .. } => constructed,
+            Tag::Private { constructed, .. } => constructed,
+            _ => false,
+        }
+    }
+
+    /// Whether the tag is of the class CONTEXT-SPECIFIC
+    #[inline]
+    pub fn is_context_specific(self) -> bool
+        ensures { result ≡ specs.is_context self }
+    {
+        match self {
+            Tag::ContextSpecific { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The first byte of the identifier
+    #[inline]
+    pub fn first_byte(self) -> u8
+        ensures { identifier self ≡ result ∷ drop 1 (identifier self) }
+    {
+        match self {
+            Tag::Application { constructed, number } => leading(0x40, constructed, number.0),
+            Tag::ContextSpecific { constructed, number } => leading(0x80, constructed, number.0),
+            Tag::Private { constructed, number } => leading(0xC0, constructed, number.0),
+            Tag::Boolean => 0x01,
+            Tag::Integer => 0x02,
+            Tag::BitString => 0x03,
+            Tag::OctetString => 0x04,
+            Tag::Null => 0x05,
+            Tag::ObjectIdentifier => 0x06,
+            Tag::Real => 0x09,
+            Tag::Enumerated => 0x0A,
+            Tag::Utf8String => 0x0C,
+            Tag::RelativeOid => 0x0D,
+            Tag::Sequence => 0x30,
+            Tag::Set => 0x31,
+            Tag::NumericString => 0x12,
+            Tag::PrintableString => 0x13,
+            Tag::TeletexString => 0x14,
+            Tag::VideotexString => 0x15,
+            Tag::Ia5String => 0x16,
+            Tag::UtcTime => 0x17,
+            Tag::GeneralizedTime => 0x18,
+            Tag::VisibleString => 0x1A,
+            Tag::GeneralString => 0x1B,
+            Tag::BmpString => 0x1E,
+        }
+    }
+
+    /// How many bytes the identifier takes
+    #[inline]
+    pub fn encoded_len(self) -> usize
+        ensures { result ≡ length (identifier self) }
+        ensures small { (1 ≤ result) × (result ≤ 6) }
+    {
+        match self {
+            Tag::Application { number, .. } => numbered_len(number.0),
+            Tag::ContextSpecific { number, .. } => numbered_len(number.0),
+            Tag::Private { number, .. } => numbered_len(number.0),
+            _ => 1,
+        }
+    }
+
+    /// Writes the identifier after what is in `out`.
+    pub fn write(self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ identifier self }
+    {
+        out.push(self.first_byte());
+        match self {
+            Tag::Application { number, .. } => write_rest(number.0, out),
+            Tag::ContextSpecific { number, .. } => write_rest(number.0, out),
+            Tag::Private { number, .. } => write_rest(number.0, out),
+            _ => {}
+        }
+    }
+
+    /// Whether `input` begins with the identifier, and then how many bytes that takes
+    pub fn starts(self, input: &[u8]) -> Option<usize>
+        ensures found {
+            (n : _) → result ≡ Some n → (input.now ≡ identifier self ++ drop n input.now) × (n ≤ length input.now)
+        }
+        ensures missing { result ≡ None → (rest : List ℕ) → input.now ≢ identifier self ++ rest }
+    {
+        if self.encoded_len() == 1 {
+            if input.len() == 0 || input[0] != self.first_byte() {
+                return None;
+            }
+            return Some(1);
+        }
+        let mut expected = Vec::new();
+        self.write(&mut expected);
+        let n = expected.len();
+        if input.len() < n || input[..n] != expected[..] {
+            return None;
+        }
+        Some(n)
+    }
+
+    /// Reads a tag from the front of `input`, and gives it with the count of its bytes. Only the one valid tag that
+    /// `input` begins with is read.
+    pub fn read(input: &[u8]) -> Result<(Tag, usize)>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            ValidTag it.0 × (input.now ≡ identifier it.0 ++ drop it.1 input.now) × (it.1 ≤ length input.now)
+        }
+        ensures only { (it : _) → result ≡ Ok it → Only_tag input.now it.0 (drop it.1 input.now) }
+        ensures missing {
+            (error : _) → result ≡ Err error → (tag : _) (rest : List ℕ) → ValidTag tag →
+            input.now ≢ identifier tag ++ rest
+        }
+    {
+        let (tag, _) = parse(input)?;
+        match tag.starts(input) {
+            Some(n) => Ok((tag, n)),
+            None => Err(Error::new(ErrorKind::TagNumberInvalid)),
+        }
+    }
+}
+
+/// Reads a tag step by step.
+fn parse(input: &[u8]) -> Result<(Tag, usize)>
+    ensures found { (it : _) → result ≡ Ok it → specs.tag_of input.now ≡ Some (it.0 , drop it.1 input.now) }
+    ensures missing { (error : _) → result ≡ Err error → specs.tag_of input.now ≡ None }
+{
+    if input.len() == 0 {
+        return Err(Error::new(ErrorKind::Incomplete { expected_len: Length::new(1), actual_len: Length::new(0) }));
+    }
+    let first = input[0];
+    if let Some(tag) = universal(first) {
+        return Ok((tag, 1));
+    }
+    if first < 0x40 {
+        if first == 0x1F {
+            return Err(Error::new(ErrorKind::TagNumberInvalid));
+        }
+        return Err(Error::new(ErrorKind::TagUnknown { byte: first }));
+    }
+    let constructed = first % 64 >= 32;
+    let (number, size) = if first % 32 != 31 {
+        ((first % 32) as u32, 1)
+    } else {
+        match long_number(input) {
+            Some(found) => found,
+            None => return Err(long_error(input)),
+        }
+    };
+    let number = TagNumber(number);
+    let tag = if first < 0x80 {
+        Tag::Application { constructed, number }
+    } else if first < 0xC0 {
+        Tag::ContextSpecific { constructed, number }
+    } else {
+        Tag::Private { constructed, number }
+    };
+    Ok((tag, size))
+}
+
+/// Why the tag number after the first byte can't be read, as the crate says it. Only tested.
+fn long_error(input: &[u8]) -> Error {
+    let mut number: u32 = 0;
+    let mut i: usize = 0;
+    while i < 5 {
+        if i + 1 >= input.len() {
+            return Error::new(ErrorKind::Incomplete {
+                expected_len: Length::of(i.saturating_add(2)),
+                actual_len: Length::of(input.len()),
+            });
+        }
+        let byte = input[i + 1];
+        number = number + (byte % 128) as u32;
+        if byte < 0x80 || (i == 0 && number == 0) || number >= 0x2000000 {
+            return Error::new(ErrorKind::TagNumberInvalid);
+        }
+        number = number * 128;
+        i += 1;
+    }
+    Error::new(ErrorKind::TagNumberInvalid)
+}
+
+/// The first byte of an identifier of a class other than UNIVERSAL
+#[inline]
+fn leading(class: u8, constructed: bool, number: u32) -> u8
+    requires { (class ≡ 0x40) ⊎ (class ≡ 0x80) ⊎ (class ≡ 0xC0) }
+    ensures { numbered class constructed number ≡ result ∷ drop 1 (numbered class constructed number) }
+{
+    let base = class + if constructed { 0x20 } else { 0 };
+    if number < 31 { base + number as u8 } else { base + 0x1F }
+}
+
+/// How many bytes the identifier of a numbered tag takes
+#[inline]
+fn numbered_len(number: u32) -> usize
+    ensures { result ≡ 1 + length (specs.numbered_rest number) }
+    ensures small { (1 ≤ result) × (result ≤ 6) }
+{
+    if number < 31 { 1 } else { 1 + groups(number) }
+}
+
+/// How many groups of seven bits a number takes
+#[inline]
+fn groups(number: u32) -> usize
+    ensures { result ≡ specs.groups number }
+    ensures small { (1 ≤ result) × (result ≤ 5) }
+{
+    if number < 1 << 7 {
+        1
+    } else if number < 1 << 14 {
+        2
+    } else if number < 1 << 21 {
+        3
+    } else if number < 1 << 28 {
+        4
+    } else {
+        5
+    }
+}
+
+/// The group of seven bits that comes `left` groups before the last, with the top bit set unless it is the last
+#[inline]
+fn septet(number: u32, left: usize) -> u8
+    requires { left < 5 }
+    ensures { specs.septets (suc left) number ≡ result ∷ specs.septets left number }
+{
+    let group = ((number >> (7 * left as u32)) % 128) as u8;
+    if left == 0 { group } else { group + 0x80 }
+}
+
+/// Writes what follows the first byte of the identifier of a numbered tag.
+fn write_rest(number: u32, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.numbered_rest number }
+{
+    if number < 31 {
+        return;
+    }
+    write_base128(number, out);
+}
+
+/// Writes a number in groups of seven bits, without a leading empty group.
+pub(crate) fn write_base128(number: u32, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.base128 number }
+{
+    let mut left = groups(number);
+    while left > 0 {
+        left -= 1;
+        out.push(septet(number, left));
+    }
+}
+
+/// Reads a tag number in the long form, after the first byte: the number and the count of all bytes of the tag. It is
+/// at least 31, of no more than five groups without a leading empty one, and of 32 bits.
+fn long_number(input: &[u8]) -> Option<(u32, usize)>
+    requires { 1 ≤ length input.now }
+    ensures { specs.long_of input.now ≡ result }
+{
+    let mut number: u32 = 0;
+    let mut i: usize = 1;
+    while i < 6 {
+        if i >= input.len() {
+            return None;
+        }
+        let byte = input[i];
+        if i == 1 && byte == 0x80 {
+            return None;
+        }
+        if number >= 1 << 25 {
+            return None;
+        }
+        number = number * 128 + (byte % 128) as u32;
+        if byte < 0x80 {
+            if number < 31 {
+                return None;
+            }
+            return Some((number, i + 1));
+        }
+        i += 1;
+    }
+    None
+}

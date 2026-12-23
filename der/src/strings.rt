@@ -1,0 +1,428 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! UTF8String, PrintableString and IA5String, borrowed
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// Whether a byte may be in a PrintableString
+#[inline]
+fn printable(b: u8) -> bool
+    ensures { result ≡ specs.printable b }
+{
+    (0x41 <= b && b <= 0x5A) || (0x61 <= b && b <= 0x7A) || (0x30 <= b && b <= 0x39)
+        || b == 0x20 || b == 0x27 || b == 0x28 || b == 0x29 || b == 0x2B || b == 0x2C || b == 0x2D
+        || b == 0x2E || b == 0x2F || b == 0x3A || b == 0x3D || b == 0x3F
+}
+
+/// Whether all bytes may be in a PrintableString
+pub(crate) fn all_printable(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all_printable bytes.now }
+{
+    for &b in bytes {
+        if !printable(b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether all bytes are below 0x80
+pub(crate) fn all_ia5(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all_ia5 bytes.now }
+{
+    for &b in bytes {
+        if b >= 0x80 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the bytes are UTF-8
+pub(crate) fn utf8(bytes: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.IsUtf8 bytes.now }
+{
+    std::str::from_utf8(bytes).is_ok()
+}
+
+/// A UTF8String. A contract sees the bytes of its content.
+#[derive(Clone, Copy, Drop)]
+pub struct Utf8StringRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for Utf8StringRef<'a> {
+    ghost Value = { List ℕ };
+    ghost Utf8StringRef = { λ bytes. bytes.now };
+}
+
+impl<'a> Utf8StringRef<'a> {
+    /// These bytes as the content, if they are valid and there are less than 2 ^ 32 of them
+    pub fn new(bytes: &'a [u8]) -> Result<Utf8StringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × specs.IsUtf8 bytes.now × (length bytes.now < 2 ^ 32) }
+        ensures error {
+            (error : _) → result ≡ Err error → ¬ (specs.IsUtf8 bytes.now × (length bytes.now < 2 ^ 32))
+        }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Utf8String }));
+        }
+        let content = bytes;
+        if !utf8(content) {
+            return Err(Error::new(ErrorKind::Utf8));
+        }
+        Ok(Utf8StringRef { bytes })
+    }
+
+    #[inline]
+    fn make(bytes: &'a [u8]) -> Utf8StringRef<'a>
+        ensures { result ≡ bytes.now }
+    {
+        Utf8StringRef { bytes }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes the content has
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether the content is empty
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+
+    /// The text
+    pub fn as_str(&self) -> &'a str
+        ensures { specs.IsUtf8 self.now → result.now ≡ self.now }
+    {
+        match std::str::from_utf8(self.bytes) {
+            Ok(text) => text,
+            Err(_) => "",
+        }
+    }
+}
+
+impl<'a> EncodeValue for Utf8StringRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl<'a> FixedTag for Utf8StringRef<'a> {
+    ghost the_tag = { types.Utf8String };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Utf8String
+    }
+}
+
+impl<'a> DecodeValue<'a> for Utf8StringRef<'a> {
+    ghost fits = { λ it. specs.IsUtf8 it };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<Utf8StringRef<'a>> {
+        if !utf8(content) {
+            return Err(Error::new(ErrorKind::Utf8));
+        }
+        Ok(Utf8StringRef::make(content))
+    }
+}
+
+impl<'a> crate::encode::Encode for Utf8StringRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.Utf8String specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for Utf8StringRef<'a> {
+    ghost fits = { specs.Fixed_fits types.Utf8String specs.bytes_content (λ it. specs.IsUtf8 it) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Utf8String (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<Utf8StringRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+/// A PrintableString: letters, digits, the space and ' ( ) + , - . / : = ? A contract sees the bytes of its content.
+#[derive(Clone, Copy, Drop)]
+pub struct PrintableStringRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for PrintableStringRef<'a> {
+    ghost Value = { List ℕ };
+    ghost PrintableStringRef = { λ bytes. bytes.now };
+}
+
+impl<'a> PrintableStringRef<'a> {
+    /// These bytes as the content, if they are valid and there are less than 2 ^ 32 of them
+    pub fn new(bytes: &'a [u8]) -> Result<PrintableStringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × (specs.all_printable bytes.now ≡ true) × (length bytes.now < 2 ^ 32) }
+        ensures error {
+            (error : _) → result ≡ Err error → ¬ ((specs.all_printable bytes.now ≡ true) × (length bytes.now < 2 ^ 32))
+        }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::PrintableString }));
+        }
+        let content = bytes;
+        if !all_printable(content) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::PrintableString }));
+        }
+        Ok(PrintableStringRef { bytes })
+    }
+
+    #[inline]
+    fn make(bytes: &'a [u8]) -> PrintableStringRef<'a>
+        ensures { result ≡ bytes.now }
+    {
+        PrintableStringRef { bytes }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes the content has
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether the content is empty
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+}
+
+impl<'a> EncodeValue for PrintableStringRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl<'a> FixedTag for PrintableStringRef<'a> {
+    ghost the_tag = { types.PrintableString };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::PrintableString
+    }
+}
+
+impl<'a> DecodeValue<'a> for PrintableStringRef<'a> {
+    ghost fits = { λ it. specs.all_printable it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<PrintableStringRef<'a>> {
+        if !all_printable(content) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::PrintableString }));
+        }
+        Ok(PrintableStringRef::make(content))
+    }
+}
+
+impl<'a> crate::encode::Encode for PrintableStringRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.PrintableString specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for PrintableStringRef<'a> {
+    ghost fits = { specs.Fixed_fits types.PrintableString specs.bytes_content (λ it. specs.all_printable it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.PrintableString (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<PrintableStringRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+/// An IA5String: bytes below 0x80. A contract sees the bytes of its content.
+#[derive(Clone, Copy, Drop)]
+pub struct Ia5StringRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for Ia5StringRef<'a> {
+    ghost Value = { List ℕ };
+    ghost Ia5StringRef = { λ bytes. bytes.now };
+}
+
+impl<'a> Ia5StringRef<'a> {
+    /// These bytes as the content, if they are valid and there are less than 2 ^ 32 of them
+    pub fn new(bytes: &'a [u8]) -> Result<Ia5StringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × (specs.all_ia5 bytes.now ≡ true) × (length bytes.now < 2 ^ 32) }
+        ensures error {
+            (error : _) → result ≡ Err error → ¬ ((specs.all_ia5 bytes.now ≡ true) × (length bytes.now < 2 ^ 32))
+        }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Ia5String }));
+        }
+        let content = bytes;
+        if !all_ia5(content) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::Ia5String }));
+        }
+        Ok(Ia5StringRef { bytes })
+    }
+
+    #[inline]
+    fn make(bytes: &'a [u8]) -> Ia5StringRef<'a>
+        ensures { result ≡ bytes.now }
+    {
+        Ia5StringRef { bytes }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes the content has
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether the content is empty
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+}
+
+impl<'a> EncodeValue for Ia5StringRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl<'a> FixedTag for Ia5StringRef<'a> {
+    ghost the_tag = { types.Ia5String };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Ia5String
+    }
+}
+
+impl<'a> DecodeValue<'a> for Ia5StringRef<'a> {
+    ghost fits = { λ it. specs.all_ia5 it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<Ia5StringRef<'a>> {
+        if !all_ia5(content) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::Ia5String }));
+        }
+        Ok(Ia5StringRef::make(content))
+    }
+}
+
+impl<'a> crate::encode::Encode for Ia5StringRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.Ia5String specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for Ia5StringRef<'a> {
+    ghost fits = { specs.Fixed_fits types.Ia5String specs.bytes_content (λ it. specs.all_ia5 it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Ia5String (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<Ia5StringRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}

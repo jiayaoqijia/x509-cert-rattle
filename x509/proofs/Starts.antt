@@ -1,0 +1,120 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which tag the rest of a TBSCertificate starts with, after each optional field
+
+from RattleGenerated.Prelude use ThisTarget
+mod Starts ⦃this_target : ThisTarget⦄ where
+
+use Rattle.x509.crate.needs as needs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true
+from Rattle.der.specs use Fixed_fits, None_fits, Only, any_fits, boolean, fixed_encoding, unsigned
+from Rattle.der.specs use bit_string_content, context_tag, identifier, tag_number, tlv
+from Rattle.der.specs.Lemmas.Lengths use identifier_some, tlv_parts
+from Rattle.der.specs.Lemmas.Tags use identifier_unique
+from Rattle.der.types use Boolean, Integer, Tag
+from Rattle.x509.crate.proofs.Fields use bool_fits
+from Rattle.spki.specs use algorithm_encoding
+from Rattle.x509.specs use
+    NotStart, any_bool, critical_encoding, small_encoding, small_fits, u8_encoding, u8_fits, bits_encoding, certificate_content, extension_list_encoding, extensions_encoding, full_bits_encoding,
+    serial_encoding, tbs_encoding
+from Rattle.x509.types use Certificate, Extension, SerialNumber
+from native.List use length, length-append
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.x509.crate.proofs.Optional use is_none_some
+
+-- What was written was appended, since it was short enough.
+pub appended_exact : {A E : Type 0} (r : Result A E) (old new bytes : List ℕ) →
+    ((it : A) → r ≡ Ok it → new ≡ old ++ bytes) →
+    ((error : E) → r ≡ Err error → (new ≡ old) × (2 ^ 32 ≤ length bytes)) → length bytes < 2 ^ 32 →
+    new ≡ old ++ bytes
+appended_exact (Ok it) old new bytes ok _ _ = ok it refl
+appended_exact (Err error) old new bytes _ failed small = absurd (omega only (small, (failed error refl).1))
+
+pub nil_apart : (t : Tag) (x : List ℕ) → [] ≡ identifier t ++ x → ⊥
+nil_apart t x e = let sizes = ap length e in omega only (sizes, length-append (identifier t) x, identifier_some t)
+
+pub tags_apart : (a b : Tag) (x y : List ℕ) → tag_number a < 2 ^ 32 → tag_number b < 2 ^ 32 →
+    (tag_number a ≡ tag_number b → ⊥) → identifier a ++ x ≡ identifier b ++ y → ⊥
+tags_apart a b x y va vb other e = other (ap tag_number (identifier_unique a b x y va vb e).0)
+
+pub not_version : (s : SerialNumber) (x : List ℕ) → NotStart (context_tag true 0) (serial_encoding s ++ x)
+not_version s x y e =
+    let tags = (identifier_unique Integer (context_tag true 0) _ y omega omega
+      (sym (tlv_parts Integer s.value x) ∙ e)).0 in
+    cc tags
+
+pub not_third : NotStart (context_tag true 3) []
+not_third x e = nil_apart (context_tag true 3) x e
+
+pub not_second : (z : Option (List Extension)) → NotStart (context_tag false 2) (extensions_encoding z)
+not_second None x e = nil_apart (context_tag false 2) x e
+not_second (Some z) x e =
+    let e2 : tlv (context_tag true 3) (extension_list_encoding z) ≡ identifier (context_tag false 2) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag true 3) (extension_list_encoding z) []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag true 3) (context_tag false 2) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+pub not_first : (y : Option (ℕ × List ℕ)) (z : Option (List Extension)) →
+    NotStart (context_tag false 1) (bits_encoding 2 y ++ extensions_encoding z)
+not_first None None x e = nil_apart (context_tag false 1) x e
+not_first None (Some z) x e =
+    let e2 : tlv (context_tag true 3) (extension_list_encoding z) ≡ identifier (context_tag false 1) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag true 3) (extension_list_encoding z) []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag true 3) (context_tag false 1) _ x omega omega (λ n. absurd (omega only (n))) e3
+not_first (Some b) z x e =
+    let e2 : tlv (context_tag false 2) (bit_string_content b) ++ extensions_encoding z
+      ≡ identifier (context_tag false 1) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag false 2) (bit_string_content b) (extensions_encoding z)) ∙ e2 in
+    tags_apart (context_tag false 2) (context_tag false 1) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+pub certificate_length : (c : Certificate) → length (certificate_content c) ≡
+    length (tbs_encoding c.tbs_certificate) + length (algorithm_encoding c.signature_algorithm)
+    + length (full_bits_encoding c.signature)
+certificate_length c = omega only (length-append (tbs_encoding c.tbs_certificate)
+    (algorithm_encoding c.signature_algorithm ++ full_bits_encoding c.signature),
+    length-append (algorithm_encoding c.signature_algorithm) (full_bits_encoding c.signature))
+
+-- ---- BasicConstraints
+
+pub not_ca : (p : Option ℕ) → NotStart Boolean (small_encoding p)
+not_ca None x e = nil_apart Boolean x e
+not_ca (Some n) x e =
+    let e2 : tlv Integer (unsigned n) ≡ identifier Boolean ++ x = e in
+    let e3 = sym (tlv_parts Integer (unsigned n) []) ∙ append-nil _ ∙ e2 in
+    let tags = (identifier_unique Integer Boolean _ x omega omega e3).0 in
+    cc tags
+
+pub not_small : NotStart Integer []
+not_small x e = nil_apart Integer x e
+
+pub default_error : (old d : List ℕ) → old ≡ identifier Boolean ++ d →
+    None_fits (fixed_encoding Boolean boolean) (Fixed_fits Boolean boolean any_fits) old → (other : Bool) (rest : List ℕ) →
+    any_bool other → NotStart Boolean rest → old ≡ critical_encoding other ++ rest → ⊥
+default_error old d start none true rest fits apart same = none true rest (tt, bool_fits.1) same
+default_error old d start none false rest fits apart same = apart d (sym same ∙ start)
+
+pub small_only : (old new d : List ℕ) (v : ℕ) → old ≡ identifier Integer ++ d →
+    Only u8_encoding u8_fits old v new → (other : Option ℕ) (rest : List ℕ) → small_fits other → NotStart Integer rest →
+    old ≡ small_encoding other ++ rest → (Some v ≡ other) × (new ≡ rest)
+small_only old new d v start only None rest fits apart same = absurd (apart d (sym same ∙ start))
+small_only old new d v start only (Some o) rest fits apart same = let r = only o rest fits same in (ap Some r.0, r.1)
+
+
+pub read_default_false-returns-in_err-value-clause-missing {𝓁} :
+    needs.read_default_false-returns-in_err-value-clause-missing-goal {𝓁}
+read_default_false-returns-in_err-value-clause-missing known _ _ =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+    let m = known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is in
+    (known.end-reader, λ other rest fits apart same. default_error known.args.reader.old _ start m.1 other rest fits apart same)
+
+pub read_small-returns-clause-only {𝓁} : needs.read_small-returns-clause-only-goal {𝓁}
+read_small-returns-clause-only known it is other rest fits apart same =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+    let v = known.in_ok-decode.field-0 in
+    let r = small_only known.args.reader.old known.args.reader.new _ v start (known.decode.ensures.only v known.in_ok-decode.is)
+      other rest fits apart same in
+    (cc (is, r.0), r.1)

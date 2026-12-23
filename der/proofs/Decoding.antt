@@ -1,0 +1,100 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a TLV, and a value of a type: what is read is the one value that the input begins with.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.der.crate.needs as needs
+from Rattle.der.specs use identifier, length_bytes, tlv
+from Rattle.der.specs.Lemmas.Lengths use content_shorter, length_bytes_size, tlv_parts, tlv_read, tlv_unique
+from native.List use drop, length, take
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr
+
+pub decode-Decode-from_der-returns-in_err-value-clause-missing {𝓁} :
+    needs.decode-Decode-from_der-returns-in_err-value-clause-missing-goal {𝓁}
+decode-Decode-from_der-returns-in_err-value-clause-missing generics known _ _ it fits same =
+    let reader = known.new-reader.ensures.ok known.in_ok-reader.field-0 known.in_ok-reader.is in
+    let none = (known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is).1 in
+    none it [] fits (reader ∙ same ∙ sym (append-nil _))
+
+pub decode-Decode-from_der-returns-in_err-finish-clause-missing {𝓁} :
+    needs.decode-Decode-from_der-returns-in_err-finish-clause-missing-goal {𝓁}
+decode-Decode-from_der-returns-in_err-finish-clause-missing generics known _ _ it fits same =
+    let reader = known.new-reader.ensures.ok known.in_ok-reader.field-0 known.in_ok-reader.is in
+    let only = known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it [] fits
+      (reader ∙ same ∙ sym (append-nil _)) in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is only.1
+
+pub decode-decode_fixed-returns-clause-only {𝓁} : needs.decode-decode_fixed-returns-clause-only-goal {𝓁}
+decode-decode_fixed-returns-clause-only generics known it is other rest fits same =
+    elim known.match-tlv_of.branch [
+        inl way ↦
+          let it_is : way.in_ok-value.field-0 ≡ it = cc (way.value-is, is) in
+          let input_is = known.remaining-input.ensures.value in
+          let content = generics.T-EncodeValue.content other in
+          let small : length content < 2 ^ 32 =
+            omega only (fits.1, content_shorter generics.T-FixedTag.the_tag content) in
+          let tag_is : known.tag-tag.result ≡ generics.T-FixedTag.the_tag = known.tag-tag.ensures.value in
+          let parts = known.tlv_of.ensures.only way.in-Some.field-0 way.in-Some.is content rest small
+            (input_is ∙ same ∙ ap (λ t. tlv t content ++ rest) (sym tag_is)) in
+          let found = way.decode_value-value.ensures.found way.in_ok-value.field-0 way.in_ok-value.is in
+          let equal = generics.T-DecodeValue.unique way.in_ok-value.field-0 other found.0 fits.0 (sym found.1 ∙ parts.0) in
+          (sym it_is ∙ equal , way.skip_to.ensures.value ∙ parts.1)
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+pub reading-tlv_of-returns-clause-found {𝓁} : needs.reading-tlv_of-returns-clause-found-goal {𝓁}
+reading-tlv_of-returns-clause-found known it is =
+    let input = known.args.input.now in
+    let n = known.in_ok-n.field-0 in
+    let begins = (known.starts-n.ensures.found n known.in_ok-n.is).0 in
+    let rest_is : known.index-rest.result.now ≡ drop n input = known.index-rest.ensures.value in
+    let read = known.read-start.ensures.found known.in_ok-start.field-0 known.in_ok-start.is in
+    let start = known.in_ok-start.field-0.0 in
+    let size = known.in_ok-start.field-0.1 in
+    let whole = tlv_read known.args.tag input n start size begins
+      (sym rest_is ∙ read.0 ∙ ap (λ r. length_bytes size ++ drop start r) rest_is)
+      (subst (λ r. start + size ≤ length r) rest_is read.1) in
+    let pieces : (known.split_at.result.0.now ≡ take size (drop start (drop n input)))
+        × (known.split_at.result.1.now ≡ drop size (drop start (drop n input))) =
+      ( known.split_at.ensures.front ∙ ap (λ r. take size r) (known.index.ensures.value ∙ ap (drop start) rest_is)
+      , known.split_at.ensures.rest ∙ ap (λ r. drop size r) (known.index.ensures.value ∙ ap (drop start) rest_is) ) in
+    let same : known.split_at.result ≡ it = cc (is) in
+    subst (λ it. (input ≡ tlv known.args.tag it.0.now ++ it.1.now) × (length it.0.now < 2 ^ 32)) same
+      ( whole.0 ∙ ap (λ c. tlv known.args.tag c ++ drop size (drop start (drop n input))) (sym pieces.0)
+          ∙ ap (λ a. tlv known.args.tag known.split_at.result.0.now ++ a) (sym pieces.1)
+      , omega only (ap length pieces.0, whole.1, read.2) )
+
+pub length-size_of_length-returns {𝓁} : needs.length-size_of_length-returns-goal {𝓁}
+length-size_of_length-returns known = grind_qf (length_bytes_size known.args.size known.ranges.size)
+
+pub reading-tlv_of-returns-clause-only {𝓁} : needs.reading-tlv_of-returns-clause-only-goal {𝓁}
+reading-tlv_of-returns-clause-only known it is content rest small same =
+    let input = known.args.input.now in
+    let n = known.in_ok-n.field-0 in
+    let begins = (known.starts-n.ensures.found n known.in_ok-n.is).0 in
+    let rest_is : known.index-rest.result.now ≡ drop n input = known.index-rest.ensures.value in
+    let read = known.read-start.ensures.found known.in_ok-start.field-0 known.in_ok-start.is in
+    let start = known.in_ok-start.field-0.0 in
+    let size = known.in_ok-start.field-0.1 in
+    let whole = tlv_read known.args.tag input n start size begins
+      (sym rest_is ∙ read.0 ∙ ap (λ r. length_bytes size ++ drop start r) rest_is)
+      (subst (λ r. start + size ≤ length r) rest_is read.1) in
+    let pieces : (known.split_at.result.0.now ≡ take size (drop start (drop n input)))
+        × (known.split_at.result.1.now ≡ drop size (drop start (drop n input))) =
+      ( known.split_at.ensures.front ∙ ap (λ r. take size r) (known.index.ensures.value ∙ ap (drop start) rest_is)
+      , known.split_at.ensures.rest ∙ ap (λ r. drop size r) (known.index.ensures.value ∙ ap (drop start) rest_is) ) in
+    let same_it : known.split_at.result ≡ it = cc (is) in
+    let found : input ≡ tlv known.args.tag known.split_at.result.0.now ++ known.split_at.result.1.now =
+      whole.0 ∙ ap (λ c. tlv known.args.tag c ++ drop size (drop start (drop n input))) (sym pieces.0)
+         ∙ ap (λ a. tlv known.args.tag known.split_at.result.0.now ++ a) (sym pieces.1) in
+    let length_ok : length known.split_at.result.0.now < 2 ^ 32 =
+      omega only (ap length pieces.0, whole.1, read.2) in
+    let parts = tlv_unique known.args.tag known.split_at.result.0.now content known.split_at.result.1.now rest
+      length_ok small (sym found ∙ same) in
+    subst (λ it. (it.0.now ≡ content) × (it.1.now ≡ rest)) same_it parts

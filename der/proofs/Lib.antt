@@ -1,0 +1,18 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+
+pub mod Lengths
+pub mod Decoding
+pub mod Tags
+pub mod Integers
+pub mod Sequences
+pub mod Fields
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)

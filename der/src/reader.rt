@@ -1,0 +1,86 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bytes to be read one value after the other
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use std::marker::Model;
+
+ghost { from native.List use drop, length };
+
+/// What is left to read. It is shorter than 2 ^ 32 bytes, since DER lengths have 32 bits. A contract sees it as the
+/// bytes that are left.
+#[derive(Clone, Copy, Drop)]
+pub struct SliceReader<'a> {
+    bytes: &'a [u8],
+    ghost small: { length bytes.now < 2 ^ 32 },
+}
+
+impl<'a> Model for SliceReader<'a> {
+    ghost Value = { List ℕ };
+    ghost SliceReader = { λ bytes. bytes.now };
+}
+
+impl<'a> SliceReader<'a> {
+    /// A reader of these bytes, if there are less than 2 ^ 32 of them
+    #[inline]
+    pub fn new(bytes: &'a [u8]) -> Result<SliceReader<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ bytes.now }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length bytes.now }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Overflow));
+        }
+        Ok(SliceReader { bytes })
+    }
+
+    /// The bytes that are left
+    #[inline]
+    pub fn remaining(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+        ensures small { length result.now < 2 ^ 32 }
+    {
+        self.bytes
+    }
+
+    /// How many bytes are left
+    #[inline]
+    pub fn remaining_len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether nothing is left
+    #[inline]
+    pub fn is_finished(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+
+    /// Nothing, if nothing is left, and an error if something is
+    #[inline]
+    pub fn finish(&self) -> Result<()>
+        ensures ok { (it : _) → result ≡ Ok it → self.now ≡ [] }
+        ensures error { (error : _) → result ≡ Err error → self.now ≢ [] }
+    {
+        if self.bytes.len() != 0 {
+            return Err(Error::new(ErrorKind::TrailingData {
+                decoded: Length::new(0),
+                remaining: Length::of(self.bytes.len()),
+            }));
+        }
+        Ok(())
+    }
+
+    /// Moves on to these bytes, which are the end of what is left.
+    #[inline]
+    pub(crate) fn skip_to(&mut self, rest: &'a [u8])
+        requires { length rest.now ≤ length self.old }
+        ensures { self.new ≡ rest.now }
+    {
+        self.bytes = rest;
+    }
+}

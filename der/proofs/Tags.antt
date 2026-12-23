@@ -1,0 +1,163 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a tag, and a TLV of any tag
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tags ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.der.crate.needs as needs
+from Rattle.der.specs use ValidTag, identifier, length_bytes, long_go, tag_of, tlv
+from Rattle.der.specs.Lemmas.Lengths use tlv_parts, tlv_read, tlv_unique
+from Rattle.der.specs.Lemmas.Tags use identifier_unique, tag_read, valid_of
+from RattleGenerated.Prelude use None, Option, Some, inl, inr
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, false, true, ◌&&◌
+from native.List use drop, get_elem?, length, take
+from std.List use List, ◌++◌
+from std.Option use some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub tag-impl-Tag-read-returns-clause-only {𝓁} : needs.tag-impl-Tag-read-returns-clause-only-goal {𝓁}
+tag-impl-Tag-read-returns-clause-only known it is other rest valid_other same =
+    elim known.match-starts.branch [
+        inl way ↦
+          let tag = known.in_ok-tag.field-0.0 in
+          let n = way.in-Some.field-0 in
+          let pair : (tag , n) ≡ it = cc (way.value-is, is) in
+          let variants = known.ranges-value-field-0.value-field-0-variants in
+          let valid : ValidTag tag = valid_of tag variants.Application variants.ContextSpecific variants.Private in
+          let found = (known.starts.ensures.found n way.in-Some.is).0 in
+          let parts = identifier_unique tag other (drop n known.args.input.now) rest valid valid_other (sym found ∙ same) in
+          subst (λ p. (p.0 ≡ other) × (drop p.1 known.args.input.now ≡ rest)) pair parts
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+pub tag-impl-Tag-read-returns-clause-missing {𝓁} : needs.tag-impl-Tag-read-returns-clause-missing-goal {𝓁}
+tag-impl-Tag-read-returns-clause-missing known error is other rest valid_other same =
+    elim known.match-starts.branch [
+        inl way ↦ absurd (cc (way.value-is, is))
+      | inr way ↦
+          let tag = known.in_ok-tag.field-0.0 in
+          let parsed = known.parse-tag.ensures.found known.in_ok-tag.field-0 known.in_ok-tag.is in
+          let read = ap tag_of same ∙ tag_read other rest valid_other in
+          let pair = some-injective _ _ (sym parsed ∙ read) in
+          let tag_is : tag ≡ other = ap (λ p. p.0) pair in
+          known.starts.ensures.missing way.in-None.is rest (same ∙ ap (λ t. identifier t ++ rest) (sym tag_is))
+    ]
+
+-- The pieces of a TLV that `any_of` cuts out
+any_pieces : (input : List ℕ) (tag : _) (n start size : ℕ) (content after : List ℕ) →
+    input ≡ identifier tag ++ drop n input →
+    drop n input ≡ length_bytes size ++ drop start (drop n input) → start + size ≤ length (drop n input) → size < 2 ^ 32 →
+    content ≡ take size (drop start (drop n input)) → after ≡ drop size (drop start (drop n input)) →
+    (input ≡ tlv tag content ++ after) × (length content < 2 ^ 32)
+any_pieces input tag n start size content after begins length_is room small front back =
+    let whole = tlv_read tag input n start size begins length_is room in
+    ( whole.0 ∙ ap (λ c. tlv tag c ++ drop size (drop start (drop n input))) (sym front)
+        ∙ ap (λ a. tlv tag content ++ a) (sym back)
+    , omega only (ap length front, whole.1, small) )
+
+pub reading-any_of-returns-clause-found {𝓁} : needs.reading-any_of-returns-clause-found-goal {𝓁}
+reading-any_of-returns-clause-found known it is =
+    let input = known.args.input.now in
+    let read_tag = known.read.ensures.found known.in-Ok.field-0 known.in-Ok.is in
+    let n = known.in-Ok.field-0.1 in
+    let rest_is : known.index-rest.result.now ≡ drop n input = known.index-rest.ensures.value in
+    let read = known.read-start.ensures.found known.in_ok-start.field-0 known.in_ok-start.is in
+    let start = known.in_ok-start.field-0.0 in
+    let size = known.in_ok-start.field-0.1 in
+    let from_rest : known.index.result.now ≡ drop start (drop n input) =
+      known.index.ensures.value ∙ ap (drop start) rest_is in
+    let pieces = any_pieces input known.in-Ok.field-0.0 n start size known.split_at-content.result.0.now
+      known.split_at-content.result.1.now read_tag.1
+      (sym rest_is ∙ read.0 ∙ ap (λ r. length_bytes size ++ drop start r) rest_is)
+      (subst (λ r. start + size ≤ length r) rest_is read.1) read.2
+      (known.split_at-content.ensures.front ∙ ap (take size) from_rest)
+      (known.split_at-content.ensures.rest ∙ ap (drop size) from_rest) in
+    let same : (known.in-Ok.field-0.0 , known.split_at-content.result.0 , known.split_at-content.result.1) ≡ it =
+      cc (is) in
+    subst (λ it. ValidTag it.0 × (input ≡ tlv it.0 it.1.now ++ it.2.now) × (length it.1.now < 2 ^ 32)) same
+      (read_tag.0 , pieces.0 , pieces.1)
+
+pub reading-any_of-returns-clause-only {𝓁} : needs.reading-any_of-returns-clause-only-goal {𝓁}
+reading-any_of-returns-clause-only known it is other content rest valid small same =
+    let input = known.args.input.now in
+    let read_tag = known.read.ensures.found known.in-Ok.field-0 known.in-Ok.is in
+    let n = known.in-Ok.field-0.1 in
+    let rest_is : known.index-rest.result.now ≡ drop n input = known.index-rest.ensures.value in
+    let read = known.read-start.ensures.found known.in_ok-start.field-0 known.in_ok-start.is in
+    let start = known.in_ok-start.field-0.0 in
+    let size = known.in_ok-start.field-0.1 in
+    let from_rest : known.index.result.now ≡ drop start (drop n input) =
+      known.index.ensures.value ∙ ap (drop start) rest_is in
+    let tag = known.in-Ok.field-0.0 in
+    let pieces = any_pieces input tag n start size known.split_at-content.result.0.now
+      known.split_at-content.result.1.now read_tag.1
+      (sym rest_is ∙ read.0 ∙ ap (λ r. length_bytes size ++ drop start r) rest_is)
+      (subst (λ r. start + size ≤ length r) rest_is read.1) read.2
+      (known.split_at-content.ensures.front ∙ ap (take size) from_rest)
+      (known.split_at-content.ensures.rest ∙ ap (drop size) from_rest) in
+    let tags = identifier_unique tag other _ _ read_tag.0 valid
+      (sym (tlv_parts tag _ _) ∙ sym pieces.0 ∙ same ∙ tlv_parts other content rest) in
+    let parts = tlv_unique other known.split_at-content.result.0.now content known.split_at-content.result.1.now rest
+      pieces.1 small (ap (λ t. tlv t known.split_at-content.result.0.now ++ known.split_at-content.result.1.now)
+        (sym tags.0) ∙ sym pieces.0 ∙ same) in
+    let same_it : (tag , known.split_at-content.result.0 , known.split_at-content.result.1) ≡ it = cc (is) in
+    subst (λ it. (it.0 ≡ other) × (it.1.now ≡ content) × (it.2.now ≡ rest)) same_it (tags.0 , parts.0 , parts.1)
+
+-- A step of reading a tag number in the long form, as the code takes it
+step_at : (input : List ℕ) (i number byte : ℕ) → i < 6 → get_elem? input i ≡ Some byte →
+    (eqb i 1 && eqb byte 0x80) ≡ false → leb (2 ^ 25) number ≡ false →
+    long_go (6 - i) number i (drop i input) ≡
+      cond (ltb byte 0x80) (cond (ltb (number * 128 + byte % 128) 31) None (Some (number * 128 + byte % 128 , i + 1)))
+        (long_go (6 - (i + 1)) (number * 128 + byte % 128) (i + 1) (drop (i + 1) input))
+step_at input i number byte small found first big =
+    let value = number * 128 + byte % 128 in
+    let last : Option (ℕ × ℕ) = cond (ltb value 31) None (Some (value , i + 1)) in
+    let later = λ (k : ℕ). long_go k value (i + 1) (drop (i + 1) input) in
+    let inner = cond (ltb byte 0x80) last (later (5 - i)) in
+    ap₂ (λ k l. long_go k number i l) {x = 6 - i} {y = suc (5 - i)} (omega only (small)) (drop_next input i found)
+    ∙ ap (λ b. cond b None (cond (leb (2 ^ 25) number) None inner)) first
+    ∙ ap (λ b. cond b None inner) big
+    ∙ ap (λ k. cond (ltb byte 0x80) last (later k)) {x = 5 - i} {y = 6 - (i + 1)} (omega only)
+
+pub tag-long_number-returns-then-byte-lt128 {𝓁} : needs.tag-long_number-returns-then-byte-lt128-goal {𝓁}
+tag-long_number-returns-then-byte-lt128 known =
+    let i = known.loop-i.i in
+    let number = known.loop-i.number in
+    let byte = known.element-input.value in
+    let value = number * 128 + byte % 128 in
+    let first : (eqb i 1 && eqb byte 0x80) ≡ false =
+      elim known.not-then-i-eq1.branch [ inl way ↦ grind only (way.if-i-eq1.is) | inr way ↦ grind only (way.if-byte-eq128.is) ] in
+    let big : leb (2 ^ 25) number ≡ false = grind only (known.if-number.is) in
+    let low : ltb byte 0x80 ≡ true = grind only (known.if-byte-lt128.is) in
+    let enough : ltb value 31 ≡ false = grind only (known.if-number-lt31.is, known.number.is) in
+    sym known.loop-i.invariant.0
+    ∙ step_at known.args.input.now i number byte known.loop-i-test.is known.element-input.is first big
+    ∙ ap (λ b. cond b (cond (ltb value 31) None (Some (value , i + 1)))
+        (long_go (6 - (i + 1)) value (i + 1) (drop (i + 1) known.args.input.now))) low
+    ∙ ap (λ b. cond b None (Some (value , i + 1))) enough
+    ∙ ap (λ v. Some (v , i + 1)) (sym known.number.is)
+
+pub tag-long_number-loop-i-preserved {𝓁} : needs.tag-long_number-loop-i-preserved-goal {𝓁}
+tag-long_number-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let number = known.loop-i.number in
+    let byte = known.element-input.value in
+    let value = number * 128 + byte % 128 in
+    let input = known.args.input.now in
+    let first : (eqb i 1 && eqb byte 0x80) ≡ false =
+      elim known.not-then-i-eq1.branch [ inl way ↦ grind only (way.if-i-eq1.is) | inr way ↦ grind only (way.if-byte-eq128.is) ] in
+    let big : leb (2 ^ 25) number ≡ false = grind only (known.if-number.is) in
+    let high : ltb byte 0x80 ≡ false = grind only (known.if-byte-lt128.is) in
+    let step : long_go (6 - (i + 1)) value (i + 1) (drop (i + 1) input) ≡ long_go (6 - i) number i (drop i input) =
+      sym (step_at input i number byte known.loop-i-test.is known.element-input.is first big
+        ∙ ap (λ b. cond b (cond (ltb value 31) None (Some (value , i + 1)))
+            (long_go (6 - (i + 1)) value (i + 1) (drop (i + 1) input))) high) in
+    ( ap₂ (λ j v. long_go (6 - j) v j (drop j input)) known.i.is known.number.is ∙ step
+        ∙ known.loop-i.invariant.0
+    , omega only (known.i.is, known.loop-i.invariant.1)
+    , omega only (known.i.is, known.loop-i-test.is) )

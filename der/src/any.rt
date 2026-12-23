@@ -1,0 +1,121 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Any value: a tag and its content, not looked into
+
+use crate::decode::{Decode, DecodeValue};
+use crate::encode::{Encode, EncodeValue, FixedTag, tlv_len};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::{self, Length};
+use crate::reader::SliceReader;
+use crate::reading;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+ghost { from Rattle.der.specs use ValidTag, tlv };
+
+/// A tag and the content of a value, borrowed. A contract sees it as the tag and the list of bytes.
+#[derive(Clone, Copy, Drop)]
+pub struct AnyRef<'a> {
+    tag: Tag,
+    value: &'a [u8],
+}
+
+impl<'a> Model for AnyRef<'a> {
+    ghost Value = { types.Tag × List ℕ };
+    ghost AnyRef = { λ tag value. (tag , value.now) };
+}
+
+impl<'a> AnyRef<'a> {
+    /// A value of this tag and this content, if the content has less than 2 ^ 32 bytes
+    #[inline]
+    pub fn new(tag: Tag, bytes: &'a [u8]) -> Result<AnyRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ (tag , bytes.now) }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length bytes.now }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag }));
+        }
+        Ok(AnyRef { tag, value: bytes })
+    }
+
+    /// The tag
+    #[inline]
+    pub fn tag(&self) -> Tag
+        ensures { result ≡ self.now.0 }
+    {
+        self.tag
+    }
+
+    /// The content
+    #[inline]
+    pub fn value(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.1 }
+    {
+        self.value
+    }
+
+    /// Whether it is NULL
+    #[inline]
+    pub fn is_null(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ (types.Null , [])) }
+    {
+        self.tag == Tag::Null && self.value.len() == 0
+    }
+
+    /// Reads the content as a value of a type with a fixed tag, which has to be this one.
+    pub fn decode_as<T: DecodeValue<'a> + FixedTag>(&self) -> Result<T>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            (self.now.0 ≡ T-FixedTag.the_tag) × T-DecodeValue.fits it × (self.now.1 ≡ T-EncodeValue.content it)
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → T-DecodeValue.fits it →
+            self.now ≢ (T-FixedTag.the_tag , T-EncodeValue.content it)
+        }
+    {
+        let expected = T::tag();
+        if self.tag != expected {
+            return Err(Error::new(ErrorKind::TagUnexpected { expected: Some(expected), actual: self.tag }));
+        }
+        T::decode_value(self.value)
+    }
+}
+
+impl<'a> Encode for AnyRef<'a> {
+    ghost encoding = { λ it. tlv it.0 it.1 };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        let size = length::of_slice(self.value)?;
+        tlv_len(self.tag, size)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        let size = length::of_slice(self.value)?;
+        tlv_len(self.tag, size)?;
+        self.tag.write(out);
+        size.write(out);
+        out.extend_from_slice(self.value);
+        Ok(())
+    }
+}
+
+impl<'a> Decode<'a> for AnyRef<'a> {
+    ghost fits = { λ it. ValidTag it.0 × (length (tlv it.0 it.1) < 2 ^ 32) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some it.0 it.1 };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<AnyRef<'a>> {
+        let input = reader.remaining();
+        match reading::any_of(input) {
+            Some((tag, value, rest)) => {
+                reader.skip_to(rest);
+                Ok(AnyRef { tag, value })
+            }
+            None => Err(reading::any_error(input)),
+        }
+    }
+}

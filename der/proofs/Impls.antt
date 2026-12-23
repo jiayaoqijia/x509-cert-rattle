@@ -1,0 +1,80 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- No two values of a type have the same content.
+
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use false, true, ⊤
+from Rattle.der.specs.Lemmas.Integers use unsigned_unique
+from Prim.Native.Nat use ◌<◌, ◌^◌
+from Rattle.der.specs use unsigned, IsUtf8, all_ia5, all_printable, bit_string_ok, boolean, generalized_ok, is_unsigned, minimal, oid_ok, utc_ok
+from Rattle.der.types use null-Null
+from std.Bool use Bool
+from std.List use List, [], head-eq_of_cons-eq, tail-eq_of_cons-eq, ◌∷◌
+from std.Path use Path, ap, refl, ◌≡◌
+
+pub boolean-impl-DecodeValue-a-for-bool-unique : (a b : Bool) → ⊤ → ⊤ → boolean a ≡ boolean b → a ≡ b
+boolean-impl-DecodeValue-a-for-bool-unique true true _ _ _ = refl
+boolean-impl-DecodeValue-a-for-bool-unique false false _ _ _ = refl
+boolean-impl-DecodeValue-a-for-bool-unique true false _ _ same = absurd (cc same)
+boolean-impl-DecodeValue-a-for-bool-unique false true _ _ same = absurd (cc same)
+
+pub null-impl-DecodeValue-a-for-Null-unique : (a b : null-Null) → ⊤ → ⊤ → Path (List ℕ) [] [] → a ≡ b
+null-impl-DecodeValue-a-for-Null-unique _ _ _ _ _ = refl
+
+pub octet_string-impl-DecodeValue-a-for-OctetStringRef-a-unique : (a b : List ℕ) → ⊤ → ⊤ → a ≡ b → a ≡ b
+octet_string-impl-DecodeValue-a-for-OctetStringRef-a-unique _ _ _ _ same = same
+
+pub bit_string-impl-DecodeValue-a-for-BitStringRef-a-unique : (a b : ℕ × List ℕ) → bit_string_ok a.0 a.1 ≡ true → bit_string_ok b.0 b.1 ≡ true → (a.0 ∷ a.1) ≡ (b.0 ∷ b.1) → a ≡ b
+bit_string-impl-DecodeValue-a-for-BitStringRef-a-unique a b _ _ same =
+    λ i. (head-eq_of_cons-eq same i , tail-eq_of_cons-eq same i)
+
+pub integer-impl-DecodeValue-a-for-IntRef-a-unique : (a b : List ℕ) → minimal a ≡ true → minimal b ≡ true → a ≡ b → a ≡ b
+integer-impl-DecodeValue-a-for-IntRef-a-unique _ _ _ _ same = same
+
+pub integer-impl-DecodeValue-a-for-UintRef-a-unique : (a b : List ℕ) → is_unsigned a ≡ true → is_unsigned b ≡ true → a ≡ b → a ≡ b
+integer-impl-DecodeValue-a-for-UintRef-a-unique _ _ _ _ same = same
+
+pub strings-impl-DecodeValue-a-for-Utf8StringRef-a-unique : (a b : List ℕ) → IsUtf8 a → IsUtf8 b → a ≡ b → a ≡ b
+strings-impl-DecodeValue-a-for-Utf8StringRef-a-unique _ _ _ _ same = same
+
+pub strings-impl-DecodeValue-a-for-PrintableStringRef-a-unique : (a b : List ℕ) → all_printable a ≡ true → all_printable b ≡ true → a ≡ b → a ≡ b
+strings-impl-DecodeValue-a-for-PrintableStringRef-a-unique _ _ _ _ same = same
+
+pub strings-impl-DecodeValue-a-for-Ia5StringRef-a-unique : (a b : List ℕ) → all_ia5 a ≡ true → all_ia5 b ≡ true → a ≡ b → a ≡ b
+strings-impl-DecodeValue-a-for-Ia5StringRef-a-unique _ _ _ _ same = same
+
+pub oid-impl-DecodeValue-a-for-ObjectIdentifier-unique : (a b : List ℕ) → oid_ok a ≡ true → oid_ok b ≡ true → a ≡ b → a ≡ b
+oid-impl-DecodeValue-a-for-ObjectIdentifier-unique _ _ _ _ same = same
+
+pub time-impl-DecodeValue-a-for-UtcTime-unique : (a b : List ℕ) → utc_ok a ≡ true → utc_ok b ≡ true → a ≡ b → a ≡ b
+time-impl-DecodeValue-a-for-UtcTime-unique _ _ _ _ same = same
+
+pub time-impl-DecodeValue-a-for-GeneralizedTime-unique : (a b : List ℕ) → generalized_ok a ≡ true → generalized_ok b ≡ true → a ≡ b → a ≡ b
+time-impl-DecodeValue-a-for-GeneralizedTime-unique _ _ _ _ same = same
+
+pub integer-impl-DecodeValue-a-for-u8-unique : (a b : ℕ) → a < 2 ^ 8 → b < 2 ^ 8 → unsigned a ≡ unsigned b → a ≡ b
+integer-impl-DecodeValue-a-for-u8-unique a b small_a small_b same =
+    unsigned_unique a b (omega only (small_a)) (omega only (small_b)) same
+
+pub integer-impl-DecodeValue-a-for-u16-unique : (a b : ℕ) → a < 2 ^ 16 → b < 2 ^ 16 → unsigned a ≡ unsigned b → a ≡ b
+integer-impl-DecodeValue-a-for-u16-unique a b small_a small_b same =
+    unsigned_unique a b (omega only (small_a)) (omega only (small_b)) same
+
+pub integer-impl-DecodeValue-a-for-u32-unique : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → unsigned a ≡ unsigned b → a ≡ b
+integer-impl-DecodeValue-a-for-u32-unique a b small_a small_b same =
+    unsigned_unique a b (omega only (small_a)) (omega only (small_b)) same
+
+pub integer-impl-DecodeValue-a-for-u64-unique : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → unsigned a ≡ unsigned b → a ≡ b
+integer-impl-DecodeValue-a-for-u64-unique a b small_a small_b same =
+    unsigned_unique a b (omega only (small_a)) (omega only (small_b)) same
+
+pub integer-impl-DecodeValue-a-for-u128-unique : (a b : ℕ) → a < 2 ^ 128 → b < 2 ^ 128 → unsigned a ≡ unsigned b → a ≡ b
+integer-impl-DecodeValue-a-for-u128-unique a b small_a small_b same =
+    unsigned_unique a b (omega only (small_a)) (omega only (small_b)) same
+
+pub sequence-impl-DecodeValue-a-for-SequenceRef-a-unique : (a b : List ℕ) → ⊤ → ⊤ → a ≡ b → a ≡ b
+sequence-impl-DecodeValue-a-for-SequenceRef-a-unique _ _ _ _ same = same

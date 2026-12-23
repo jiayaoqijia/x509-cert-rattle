@@ -1,0 +1,11 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts about the encoding, for the proofs and for callers
+
+pub mod Bytes
+pub mod Numbers
+pub mod Lengths
+pub mod Tags
+pub mod Integers
+pub mod Items

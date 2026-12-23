@@ -1,0 +1,239 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a length looks like, and that no two are alike, so a TLV can be read in only one way
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.der.specs.Encoding use byte_length, identifier, length_bytes, shortest, tlv
+from Rattle.der.specs.Lemmas.Numbers use digits_are, digits_of, digits_most, length-shortest, shortest_first, shortest_of, shortest_read
+from Rattle.der.specs.Lemmas.Bytes use AreBytes, number_below
+from native.List use drop, length, length-append, length-drop, length-take, take, take-append-drop
+from native.Nat use pow-le-pow_right
+from std.List use List, [], append_assoc, head-eq_of_cons-eq, tail-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Bool use Bool, cond, false, true
+from native.Bool use ltb
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.der.types use
+    Application, BitString, BmpString, Boolean, ContextSpecific, Enumerated, GeneralString, GeneralizedTime, Ia5String,
+    Integer, Null, NumericString, ObjectIdentifier, OctetString, PrintableString, Private, Real, RelativeOid, Sequence,
+    Set, Tag, TeletexString, UtcTime, Utf8String, VideotexString, VisibleString
+
+-- The length in the first byte, or its digits after that
+abbrev pub Short : (size : ℕ) → Type 0
+Short size = (size < 0x80) × (length_bytes size ≡ [ size ])
+
+abbrev pub Long : (size : ℕ) → Type 0
+Long size =
+    (first : ℕ) × (others : List ℕ) × (0x80 ≤ size) × (0 < first) × (length others < 4)
+    × (of_big_endian (first ∷ others) ≡ size)
+    × (length_bytes size ≡ (0x81 + length others) ∷ first ∷ others)
+
+pub length_is : (size : ℕ) → size < 2 ^ 32 → Short size ⊎ Long size
+length_is size small =
+    let cases : (size < 0x80) ⊎ (0x80 ≤ size) = omega in
+    elim cases [
+        inl short ↦ inl (short , grind only (short))
+      | inr long ↦
+          let fits : size < 2 ^ 256 = omega only (small) in
+          let begins = shortest_first size (omega only (long)) fits in
+          let count : byte_length size ≡ suc (length begins.1) =
+            sym (length-shortest size fits) ∙ ap length begins.3 in
+          let few : byte_length size ≤ 4 = digits_most 3 size (omega only (long)) (omega only (small)) in
+          inr ( begins.0 , begins.1 , long , begins.2 , omega only (count, few)
+              , sym (ap of_big_endian begins.3) ∙ shortest_read size fits
+              , grind only (long, count, begins.3) )
+    ]
+
+-- A length with digits, from the digits
+pub long_length : (first : ℕ) (others : List ℕ) → AreBytes (first ∷ others) → 0 < first → length others < 4 →
+    0x80 ≤ of_big_endian (first ∷ others) →
+    length_bytes (of_big_endian (first ∷ others)) ≡ (0x81 + length others) ∷ first ∷ others
+long_length first others each some few large =
+    let size = of_big_endian (first ∷ others) in
+    let digits : shortest size ≡ first ∷ others = shortest_of first others each some (omega only (few)) in
+    let below : size < 256 ^ suc (length others) = number_below (first ∷ others) each in
+    let small : size < 2 ^ 256 =
+      omega only (below, pow-le-pow_right {n = 256} (omega only) {i = suc (length others)} {j = 4} (omega only (few))) in
+    let count : byte_length size ≡ suc (length others) = sym (length-shortest size small) ∙ ap length digits in
+    grind only (large, count, digits)
+
+-- ---- Bytes that begin with a length
+
+abbrev pub ShortView : (size : ℕ) (rest input : List ℕ) → Type 0
+ShortView size rest input = (size < 0x80) × (input ≡ size ∷ rest)
+
+abbrev pub LongView : (size : ℕ) (rest input : List ℕ) → Type 0
+LongView size rest input =
+    (first : ℕ) × (others : List ℕ) × (0x80 ≤ size) × (0 < first) × (length others < 4)
+    × (of_big_endian (first ∷ others) ≡ size)
+    × (input ≡ (0x81 + length others) ∷ first ∷ others ++ rest)
+
+pub view : (size : ℕ) (rest input : List ℕ) → size < 2 ^ 32 →
+    input ≡ length_bytes size ++ rest → ShortView size rest input ⊎ LongView size rest input
+view size rest input small same =
+    elim (length_is size small) [
+        inl short ↦ inl (short.0 , same ∙ ap (λ it. it ++ rest) short.1)
+      | inr long ↦
+          inr (long.0 , long.1 , long.2 , long.3 , long.4 , long.5 , same ∙ ap (λ it. it ++ rest) long.6)
+    ]
+
+-- ---- No length is the beginning of another
+
+heads : (x y : ℕ) (xs ys : List ℕ) → x ∷ xs ≡ y ∷ ys → x ≡ y
+heads _ _ _ _ same = head-eq_of_cons-eq same
+
+tails : (x y : ℕ) (xs ys : List ℕ) → x ∷ xs ≡ y ∷ ys → xs ≡ ys
+tails _ _ _ _ same = tail-eq_of_cons-eq same
+
+-- Of two equal lists, the fronts of one length are equal, and so are the rests.
+pub apart : (a b xs ys : List ℕ) → length a ≡ length b → a ++ xs ≡ b ++ ys → (a ≡ b) × (xs ≡ ys)
+apart [] [] _ _ _ same = (refl , same)
+apart [] (_ ∷ _) _ _ count _ = absurd (omega only (count))
+apart (_ ∷ _) [] _ _ count _ = absurd (omega only (count))
+apart (x ∷ a) (y ∷ b) xs ys count same =
+    let rest = apart a b xs ys (omega only (count)) (tails x y (a ++ xs) (b ++ ys) same) in
+    (ap₂ (λ first others. first ∷ others) (heads x y (a ++ xs) (b ++ ys) same) rest.0 , rest.1)
+
+pub length_unique : (m n : ℕ) (xs ys : List ℕ) → m < 2 ^ 32 → n < 2 ^ 32 →
+    length_bytes m ++ xs ≡ length_bytes n ++ ys → (m ≡ n) × (xs ≡ ys)
+length_unique m n xs ys small_m small_n same =
+    elim (length_is m small_m) [
+        inl a ↦
+          elim (length_is n small_n) [
+              inl b ↦
+                let both : m ∷ xs ≡ n ∷ ys = sym (ap (λ it. it ++ xs) a.1) ∙ same ∙ ap (λ it. it ++ ys) b.1 in
+                (heads m n xs ys both , tails m n xs ys both)
+            | inr b ↦
+                let both : m ∷ xs ≡ (0x81 + length b.1) ∷ b.0 ∷ b.1 ++ ys =
+                  sym (ap (λ it. it ++ xs) a.1) ∙ same ∙ ap (λ it. it ++ ys) b.6 in
+                absurd (omega only (a.0, heads m (0x81 + length b.1) xs (b.0 ∷ b.1 ++ ys) both))
+          ]
+      | inr a ↦
+          elim (length_is n small_n) [
+              inl b ↦
+                let both : (0x81 + length a.1) ∷ a.0 ∷ a.1 ++ xs ≡ n ∷ ys =
+                  sym (ap (λ it. it ++ xs) a.6) ∙ same ∙ ap (λ it. it ++ ys) b.1 in
+                absurd (omega only (b.0, heads (0x81 + length a.1) n (a.0 ∷ a.1 ++ xs) ys both))
+            | inr b ↦
+                let both : (0x81 + length a.1) ∷ a.0 ∷ a.1 ++ xs ≡ (0x81 + length b.1) ∷ b.0 ∷ b.1 ++ ys =
+                  sym (ap (λ it. it ++ xs) a.6) ∙ same ∙ ap (λ it. it ++ ys) b.6 in
+                let count : length (a.0 ∷ a.1) ≡ length (b.0 ∷ b.1) =
+                  ap suc (omega only
+                    (heads (0x81 + length a.1) (0x81 + length b.1) (a.0 ∷ a.1 ++ xs) (b.0 ∷ b.1 ++ ys) both)) in
+                let parts : (a.0 ∷ a.1 ≡ b.0 ∷ b.1) × (xs ≡ ys) =
+                  apart (a.0 ∷ a.1) (b.0 ∷ b.1) xs ys count
+                    (tails (0x81 + length a.1) (0x81 + length b.1) (a.0 ∷ a.1 ++ xs) (b.0 ∷ b.1 ++ ys) both) in
+                (sym a.5 ∙ ap of_big_endian parts.0 ∙ b.5 , parts.1)
+          ]
+    ]
+
+-- What follows a length, up to that length
+pub counted_unique : (a b xs ys : List ℕ) → length a < 2 ^ 32 → length b < 2 ^ 32 →
+    length_bytes (length a) ++ a ++ xs ≡ length_bytes (length b) ++ b ++ ys → (a ≡ b) × (xs ≡ ys)
+counted_unique a b xs ys small_a small_b same =
+    let whole = length_unique (length a) (length b) (a ++ xs) (b ++ ys) small_a small_b
+      ( sym (append_assoc (length_bytes (length a)) a xs) ∙ same ∙ append_assoc (length_bytes (length b)) b ys ) in
+    apart a b xs ys whole.0 whole.1
+
+-- A TLV, and what follows it
+pub tlv_parts : (tag : Tag) (content rest : List ℕ) →
+    tlv tag content ++ rest ≡ identifier tag ++ (length_bytes (length content) ++ (content ++ rest))
+tlv_parts tag content rest =
+    append_assoc (identifier tag ++ length_bytes (length content)) content rest
+    ∙ append_assoc (identifier tag) (length_bytes (length content)) (content ++ rest)
+
+-- Two TLVs of one tag
+pub tlv_unique : (tag : Tag) (a b xs ys : List ℕ) → length a < 2 ^ 32 → length b < 2 ^ 32 →
+    tlv tag a ++ xs ≡ tlv tag b ++ ys → (a ≡ b) × (xs ≡ ys)
+tlv_unique tag a b xs ys small_a small_b same =
+    let id = identifier tag in
+    let after = apart id id (length_bytes (length a) ++ (a ++ xs)) (length_bytes (length b) ++ (b ++ ys)) refl
+      (sym (tlv_parts tag a xs) ∙ same ∙ tlv_parts tag b ys) in
+    counted_unique a b xs ys small_a small_b
+      (append_assoc (length_bytes (length a)) a xs ∙ after.1 ∙ sym (append_assoc (length_bytes (length b)) b ys))
+
+-- A content is shorter than its TLV.
+pub content_shorter : (tag : Tag) (content : List ℕ) → length content ≤ length (tlv tag content)
+content_shorter tag content = omega only (length-append (identifier tag ++ length_bytes (length content)) content)
+
+-- How the code reads a TLV: the identifier, which takes `n` bytes, then the length, which takes `start`, then `size`
+-- bytes of content.
+pub tlv_read : (tag : Tag) (input : List ℕ) (n start size : ℕ) → input ≡ identifier tag ++ drop n input →
+    drop n input ≡ length_bytes size ++ drop start (drop n input) → start + size ≤ length (drop n input) →
+    (input ≡ tlv tag (take size (drop start (drop n input))) ++ drop size (drop start (drop n input)))
+    × (length (take size (drop start (drop n input))) ≡ size)
+tlv_read tag input n start size begins length_is room =
+    let rest = drop n input in
+    let after = drop start rest in
+    let count : length (take size after) ≡ size = omega only (length-take size after, length-drop start rest, room) in
+    ( begins
+      ∙ ap (λ it. identifier tag ++ it) length_is
+      ∙ ap (λ it. identifier tag ++ (length_bytes it ++ after)) (sym count)
+      ∙ ap (λ it. identifier tag ++ (length_bytes (length (take size after)) ++ it)) (sym (take-append-drop size after))
+      ∙ sym (tlv_parts tag (take size after) (drop size after))
+    , count )
+
+-- How many bytes a number of each band takes
+pub byte_length_band : (count n : ℕ) → 256 ^ count ≤ n → n < 256 ^ suc count → byte_length n ≡ suc count
+byte_length_band count n low high =
+    let positive : 0 < n = omega only (low, pow-le-pow_right {n = 256} (omega only) {i = 0} {j = count} (omega only)) in
+    digits_of n positive ∙ ap suc (digits_are count n low high)
+
+-- How many bytes the length of `size` takes
+pub length_bytes_size : (size : ℕ) → size < 2 ^ 32 →
+    length (length_bytes size) ≡
+      cond (ltb size 128) 1 (cond (ltb size 256) 2 (cond (ltb size 65536) 3 (cond (ltb size 16777216) 4 5)))
+length_bytes_size size small =
+    let shortest_is : length (shortest size) ≡ byte_length size = length-shortest size (omega only (small)) in
+    let cases : (size < 128) ⊎ ((128 ≤ size) × (size < 256)) ⊎ ((256 ≤ size) × (size < 65536))
+        ⊎ ((65536 ≤ size) × (size < 16777216)) ⊎ (16777216 ≤ size) = omega only in
+    elim cases [
+        inl low ↦ grind (low)
+      | inr more ↦ elim more [
+          inl band ↦ grind (band, shortest_is, byte_length_band 0 size (omega only (band)) (omega only (band)))
+        | inr more2 ↦ elim more2 [
+            inl band ↦ grind (band, shortest_is, byte_length_band 1 size (omega only (band)) (omega only (band)))
+          | inr more3 ↦ elim more3 [
+              inl band ↦ grind (band, shortest_is, byte_length_band 2 size (omega only (band)) (omega only (band)))
+            | inr band ↦ grind (band, shortest_is, byte_length_band 3 size (omega only (band)) (omega only (band, small)))
+            ]
+          ]
+        ]
+    ]
+
+-- Every identifier has a byte at least.
+pub identifier_some : (tag : Tag) → 0 < length (identifier tag)
+identifier_some Boolean = omega only
+identifier_some Integer = omega only
+identifier_some BitString = omega only
+identifier_some OctetString = omega only
+identifier_some Null = omega only
+identifier_some ObjectIdentifier = omega only
+identifier_some Real = omega only
+identifier_some Enumerated = omega only
+identifier_some Utf8String = omega only
+identifier_some RelativeOid = omega only
+identifier_some Sequence = omega only
+identifier_some Set = omega only
+identifier_some NumericString = omega only
+identifier_some PrintableString = omega only
+identifier_some TeletexString = omega only
+identifier_some VideotexString = omega only
+identifier_some Ia5String = omega only
+identifier_some UtcTime = omega only
+identifier_some GeneralizedTime = omega only
+identifier_some VisibleString = omega only
+identifier_some GeneralString = omega only
+identifier_some BmpString = omega only
+identifier_some (Application _ _) = omega only
+identifier_some (ContextSpecific _ _) = omega only
+identifier_some (Private _ _) = omega only
+
+pub tlv_some : (tag : Tag) (content : List ℕ) → 0 < length (tlv tag content)
+tlv_some tag content =
+    let count : length (tlv tag content) ≡ length (identifier tag ++ length_bytes (length content)) + length content =
+      length-append (identifier tag ++ length_bytes (length content)) content in
+    omega only (identifier_some tag, count, length-append (identifier tag) (length_bytes (length content)))

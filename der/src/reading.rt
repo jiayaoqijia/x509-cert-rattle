@@ -1,0 +1,87 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads one TLV from the front of some bytes, and gives its content with what comes after it. Only the one encoding
+//! is read: the tag's one identifier, and the one shortest form of the length.
+
+use crate::error::{Error, ErrorKind};
+use crate::length::{self, Length};
+use crate::Tag;
+
+ghost { from native.List use drop, length, take };
+ghost { from Rattle.der.specs use Only_tag, ValidTag, identifier, length_bytes, tlv };
+
+/// The content of the TLV of this tag that comes first, and what comes after it
+pub(crate) fn tlv_of(input: &[u8], tag: Tag) -> Option<(&[u8], &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ tlv tag it.0.now ++ it.1.now) × (length it.0.now < 2 ^ 32)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (content rest : List ℕ) → length content < 2 ^ 32 →
+        input.now ≡ tlv tag content ++ rest → (it.0.now ≡ content) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (content rest : List ℕ) → length content < 2 ^ 32 → input.now ≢ tlv tag content ++ rest
+    }
+{
+    let n = tag.starts(input)?;
+    let rest = &input[n..];
+    let (start, size) = length::read(rest)?;
+    Some(rest[start..].split_at(size))
+}
+
+/// The TLV that comes first, whatever its tag, and what comes after it
+pub(crate) fn any_of(input: &[u8]) -> Option<(Tag, &[u8], &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → ValidTag it.0 × (input.now ≡ tlv it.0 it.1.now ++ it.2.now) × (length it.1.now < 2 ^ 32)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (tag : _) (content rest : List ℕ) → ValidTag tag → length content < 2 ^ 32 →
+        input.now ≡ tlv tag content ++ rest → (it.0 ≡ tag) × (it.1.now ≡ content) × (it.2.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (tag : _) (content rest : List ℕ) → ValidTag tag → length content < 2 ^ 32 →
+        input.now ≢ tlv tag content ++ rest
+    }
+{
+    let (tag, n) = match Tag::read(input) {
+        Ok(found) => found,
+        Err(_) => return None,
+    };
+    let rest = &input[n..];
+    let (start, size) = length::read(rest)?;
+    let (content, after) = rest[start..].split_at(size);
+    Some((tag, content, after))
+}
+
+/// Why the TLV of this tag can't be read, as the crate says it. Only tested.
+pub(crate) fn tlv_error(input: &[u8], expected: Tag) -> Error {
+    let (tag, n) = match Tag::read(input) {
+        Ok(found) => found,
+        Err(error) => return error,
+    };
+    if tag != expected {
+        // The crate reads the whole header before it compares the tag.
+        if let Some(error) = length::header_error(&input[n..], tag) {
+            return error;
+        }
+        return Error::new(ErrorKind::TagUnexpected { expected: Some(expected), actual: tag });
+    }
+    any_error(input)
+}
+
+/// Why no TLV can be read, as the crate says it. Only tested.
+pub(crate) fn any_error(input: &[u8]) -> Error {
+    let (tag, n) = match Tag::read(input) {
+        Ok(found) => found,
+        Err(error) => return error,
+    };
+    let rest = &input[n..];
+    match length::read(rest) {
+        Some((start, size)) => Error::new(ErrorKind::Incomplete {
+            expected_len: Length::of(n.saturating_add(start).saturating_add(size)),
+            actual_len: Length::of(input.len()),
+        }),
+        None => length::error(rest, tag),
+    }
+}

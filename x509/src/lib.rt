@@ -1,0 +1,806 @@
+// Copyright 2026 The x509-cert-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! X.509 certificates (RFC 5280), after the Rust crate `x509-cert` 0.3, in DER. Each value has one encoding, and
+//! `from_der` reads exactly the encodings. Reading a certificate doesn't check it: no signature, no chain, no dates.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use der::{
+    AnyRef, BitStringRef, Decode, Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, IntRef, Length,
+    ObjectIdentifier, OctetStringRef, Result, SequenceRef, SetOfVec, SliceReader, Tag, UtcTime, context_tag,
+    decode_explicit, decode_implicit, encode_explicit, encode_implicit, explicit_len, implicit_len,
+};
+use spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef};
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use Reads, context_tag as ctx_tag };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+ghost { from Rattle.der.types use Boolean, Integer, Sequence };
+
+/// The length of two parts one after the other, or an error if that is 2 ^ 32 or more
+fn sum(a: Length, b: Length) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ a.field-0 + b.field-0 }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ a.field-0 + b.field-0 }
+{
+    let total = a.value() as u64 + b.value() as u64;
+    if total > u32::MAX as u64 {
+        return Err(Error::new(ErrorKind::Overflow));
+    }
+    Ok(Length::new(total as u32))
+}
+
+// ---- Names
+
+/// AttributeTypeAndValue ::= SEQUENCE { type OBJECT IDENTIFIER, value ANY }
+#[derive(Clone, Drop)]
+pub struct AttributeTypeAndValue<'a> {
+    pub oid: ObjectIdentifier,
+    pub value: AnyRef<'a>,
+}
+
+/// RelativeDistinguishedName ::= SET OF AttributeTypeAndValue, in DER's order
+pub type RelativeDistinguishedName<'a> = SetOfVec<AttributeTypeAndValue<'a>>;
+
+/// Name ::= RDNSequence ::= SEQUENCE OF RelativeDistinguishedName
+pub type Name<'a> = Vec<RelativeDistinguishedName<'a>>;
+
+impl<'a> EncodeValue for AttributeTypeAndValue<'a> {
+    ghost content = { specs.atv_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let oid = self.oid.encoded_len()?;
+        let value = self.value.encoded_len()?;
+        sum(oid, value)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.oid.encode(out);
+        let _ = self.value.encode(out);
+    }
+}
+
+impl<'a> FixedTag for AttributeTypeAndValue<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for AttributeTypeAndValue<'a> {
+    ghost encoding = { specs.atv_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for AttributeTypeAndValue<'a> {
+    ghost fits = { specs.atv_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.atv_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<AttributeTypeAndValue<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let oid = ObjectIdentifier::decode(&mut fields)?;
+        let value = AnyRef::decode(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(AttributeTypeAndValue { oid, value })
+    }
+}
+
+// ---- Times
+
+/// Time ::= CHOICE { utcTime UTCTime, generalTime GeneralizedTime }
+#[derive(Clone, Drop)]
+pub enum Time {
+    Utc(UtcTime),
+    General(GeneralizedTime),
+}
+
+impl Encode for Time {
+    ghost encoding = { specs.time_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        match self {
+            Time::Utc(time) => time.encoded_len(),
+            Time::General(time) => time.encoded_len(),
+        }
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            Time::Utc(time) => time.encode(out),
+            Time::General(time) => time.encode(out),
+        }
+    }
+}
+
+impl<'a> Decode<'a> for Time {
+    ghost fits = { specs.time_fits };
+    ghost small = { λ it fits. specs.time_small it fits };
+    ghost some = { λ it _. specs.time_some it };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Time> {
+        if Tag::UtcTime.starts(reader.remaining()).is_some() {
+            Ok(Time::Utc(UtcTime::decode(reader)?))
+        } else {
+            Ok(Time::General(GeneralizedTime::decode(reader)?))
+        }
+    }
+}
+
+/// Validity ::= SEQUENCE { notBefore Time, notAfter Time }
+#[derive(Clone, Drop)]
+pub struct Validity {
+    pub not_before: Time,
+    pub not_after: Time,
+}
+
+impl EncodeValue for Validity {
+    ghost content = { specs.validity_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let not_before = self.not_before.encoded_len()?;
+        let not_after = self.not_after.encoded_len()?;
+        sum(not_before, not_after)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.not_before.encode(out);
+        let _ = self.not_after.encode(out);
+    }
+}
+
+impl FixedTag for Validity {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl Encode for Validity {
+    ghost encoding = { specs.validity_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for Validity {
+    ghost fits = { specs.validity_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.validity_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Validity> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let not_before = Time::decode(&mut fields)?;
+        let not_after = Time::decode(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(Validity { not_before, not_after })
+    }
+}
+
+// ---- Extensions
+
+/// Extension ::= SEQUENCE { extnID OBJECT IDENTIFIER, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }
+#[derive(Clone, Drop)]
+pub struct Extension<'a> {
+    pub extn_id: ObjectIdentifier,
+    pub critical: bool,
+    pub extn_value: OctetStringRef<'a>,
+}
+
+/// How many bytes `critical` takes: none when it is FALSE, the DEFAULT
+fn critical_len(critical: bool) -> Length
+    ensures { result.field-0 ≡ length (specs.critical_encoding critical) }
+{
+    if critical { Length::new(3) } else { Length::new(0) }
+}
+
+/// Writes `critical` if it is TRUE.
+fn write_critical(critical: bool, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.critical_encoding critical }
+{
+    if critical {
+        out.push(0x01);
+        out.push(0x01);
+        out.push(0xff);
+    }
+}
+
+impl<'a> EncodeValue for Extension<'a> {
+    ghost content = { specs.extension_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let oid = self.extn_id.encoded_len()?;
+        let value = self.extn_value.encoded_len()?;
+        sum(oid, sum(critical_len(self.critical), value)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.extn_id.encode(out);
+        write_critical(self.critical, out);
+        let _ = self.extn_value.encode(out);
+    }
+}
+
+impl<'a> FixedTag for Extension<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for Extension<'a> {
+    ghost encoding = { specs.extension_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for Extension<'a> {
+    ghost fits = { specs.extension_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.extension_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Extension<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let extn_id = ObjectIdentifier::decode(&mut fields)?;
+        // FALSE is the DEFAULT, so DER leaves it out, and an explicit FALSE is refused.
+        let critical = if Tag::Boolean.starts(fields.remaining()).is_some() {
+            let value = bool::decode(&mut fields)?;
+            if !value {
+                return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Boolean }));
+            }
+            true
+        } else {
+            false
+        };
+        let extn_value = OctetStringRef::decode(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(Extension { extn_id, critical, extn_value })
+    }
+}
+
+// ---- The certificate
+
+/// Version ::= INTEGER { v1(0), v2(1), v3(2) }. It is written as `[0] EXPLICIT` unless it is v1, the DEFAULT.
+#[derive(Clone, Copy, Drop)]
+pub enum Version {
+    V1,
+    V2,
+    V3,
+}
+
+/// The number that is written for a version: none for v1
+fn version_number(version: Version) -> Option<u8>
+    ensures { result ≡ specs.version_number version }
+{
+    match version {
+        Version::V1 => None,
+        Version::V2 => Some(1),
+        Version::V3 => Some(2),
+    }
+}
+
+/// Reads `[0] EXPLICIT Version DEFAULT v1`, which is absent for v1.
+fn read_version<'a>(reader: &mut SliceReader<'a>) -> Result<Version>
+    ensures found { (it : _) → result ≡ Ok it → Reads specs.version_encoding specs.version_fits reader.old it reader.new }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.version_fits other →
+        specs.NotStart (ctx_tag true 0) rest → reader.old ≡ specs.version_encoding other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.version_fits other → specs.NotStart (ctx_tag true 0) rest →
+        reader.old ≢ specs.version_encoding other ++ rest)
+    }
+{
+    if context_tag(0, true).starts(reader.remaining()).is_none() {
+        return Ok(Version::V1);
+    }
+    let mut inner = *reader;
+    let number = match decode_explicit::<u8>(&mut inner, 0)? {
+        Some(number) => number,
+        None => return Err(Error::new(ErrorKind::Value { tag: Tag::Integer })),
+    };
+    let version = if number == 1 {
+        Version::V2
+    } else if number == 2 {
+        Version::V3
+    } else if number == 0 {
+        // v1 is the DEFAULT, so DER leaves it out.
+        return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Integer }));
+    } else {
+        return Err(Error::new(ErrorKind::Value { tag: Tag::Integer }));
+    };
+    *reader = inner;
+    Ok(version)
+}
+
+/// Writes the version, if it isn't v1.
+fn write_version(version: Version, out: &mut Vec<u8>) -> Result<()>
+    ensures ok { (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.version_encoding version }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old) × (2 ^ 32 ≤ length (specs.version_encoding version))
+    }
+{
+    match version_number(version) {
+        None => Ok(()),
+        Some(number) => encode_explicit(0, &number, out),
+    }
+}
+
+/// How many bytes the version takes
+fn version_len(version: Version) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.version_encoding version) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.version_encoding version) }
+{
+    match version_number(version) {
+        None => Ok(Length::new(0)),
+        Some(number) => explicit_len(0, &number),
+    }
+}
+
+/// CertificateSerialNumber ::= INTEGER. As the crate does, at most 21 bytes are read, though RFC 5280 asks for 20.
+#[derive(Clone, Drop)]
+pub struct SerialNumber<'a> {
+    pub value: IntRef<'a>,
+}
+
+impl<'a> Encode for SerialNumber<'a> {
+    ghost encoding = { specs.serial_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        self.value.encoded_len()
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        self.value.encode(out)
+    }
+}
+
+impl<'a> Decode<'a> for SerialNumber<'a> {
+    ghost fits = { specs.serial_fits };
+    ghost small = { λ _ fits. fits.0.1 };
+    ghost some = { λ it _. tlv_some Integer it.value };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<SerialNumber<'a>> {
+        let mut inner = *reader;
+        let value = IntRef::decode(&mut inner)?;
+        if value.len() > 21 {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::Integer }));
+        }
+        *reader = inner;
+        Ok(SerialNumber { value })
+    }
+}
+
+/// Reads `[number] IMPLICIT BIT STRING OPTIONAL`.
+fn read_bits<'a>(reader: &mut SliceReader<'a>, number: u32) -> Result<Option<BitStringRef<'a>>>
+    ensures found {
+        (it : _) → result ≡ Ok it → Reads (specs.bits_encoding number) (specs.bits_fits number) reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.bits_fits number other →
+        specs.NotStart (ctx_tag false number) rest → reader.old ≡ specs.bits_encoding number other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.bits_fits number other → specs.NotStart (ctx_tag false number) rest →
+        reader.old ≢ specs.bits_encoding number other ++ rest)
+    }
+{
+    if context_tag(number, false).starts(reader.remaining()).is_none() {
+        return Ok(None);
+    }
+    match decode_implicit::<BitStringRef>(reader, number)? {
+        Some(bits) => Ok(Some(bits)),
+        None => Err(Error::new(ErrorKind::Value { tag: Tag::BitString })),
+    }
+}
+
+/// Reads `[3] EXPLICIT Extensions OPTIONAL`.
+fn read_extensions<'a>(reader: &mut SliceReader<'a>) -> Result<Option<Vec<Extension<'a>>>>
+    ensures found {
+        (it : _) → result ≡ Ok it → Reads specs.extensions_encoding specs.extensions_fits reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.extensions_fits other →
+        specs.NotStart (ctx_tag true 3) rest → reader.old ≡ specs.extensions_encoding other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.extensions_fits other → specs.NotStart (ctx_tag true 3) rest →
+        reader.old ≢ specs.extensions_encoding other ++ rest)
+    }
+{
+    if context_tag(3, true).starts(reader.remaining()).is_none() {
+        return Ok(None);
+    }
+    match decode_explicit::<Vec<Extension>>(reader, 3)? {
+        Some(extensions) => Ok(Some(extensions)),
+        None => Err(Error::new(ErrorKind::Value { tag: Tag::Sequence })),
+    }
+}
+
+/// The part of a certificate that its issuer signs
+#[derive(Drop)]
+pub struct TbsCertificate<'a> {
+    pub version: Version,
+    pub serial_number: SerialNumber<'a>,
+    pub signature: AlgorithmIdentifierRef<'a>,
+    pub issuer: Name<'a>,
+    pub validity: Validity,
+    pub subject: Name<'a>,
+    pub subject_public_key_info: SubjectPublicKeyInfoRef<'a>,
+    pub issuer_unique_id: Option<BitStringRef<'a>>,
+    pub subject_unique_id: Option<BitStringRef<'a>>,
+    pub extensions: Option<Vec<Extension<'a>>>,
+}
+
+/// The length of an optional `[number] IMPLICIT BIT STRING`
+fn bits_len(number: u32, bits: &Option<BitStringRef>) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.bits_encoding number bits.now) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.bits_encoding number bits.now) }
+{
+    match bits {
+        None => Ok(Length::new(0)),
+        Some(bits) => implicit_len(number, bits),
+    }
+}
+
+/// Writes an optional `[number] IMPLICIT BIT STRING`.
+fn write_bits(number: u32, bits: &Option<BitStringRef>, out: &mut Vec<u8>) -> Result<()>
+    ensures ok { (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.bits_encoding number bits.now }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old) × (2 ^ 32 ≤ length (specs.bits_encoding number bits.now))
+    }
+{
+    match bits {
+        None => Ok(()),
+        Some(bits) => encode_implicit(number, bits, out),
+    }
+}
+
+/// The length of the optional extensions
+fn extensions_len(extensions: &Option<Vec<Extension>>) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.extensions_encoding extensions.now) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.extensions_encoding extensions.now) }
+{
+    match extensions {
+        None => Ok(Length::new(0)),
+        Some(extensions) => explicit_len(3, extensions),
+    }
+}
+
+/// Writes the optional extensions.
+fn write_extensions(extensions: &Option<Vec<Extension>>, out: &mut Vec<u8>) -> Result<()>
+    ensures ok { (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.extensions_encoding extensions.now }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old)
+        × (2 ^ 32 ≤ length (specs.extensions_encoding extensions.now))
+    }
+{
+    match extensions {
+        None => Ok(()),
+        Some(extensions) => encode_explicit(3, extensions, out),
+    }
+}
+
+impl<'a> EncodeValue for TbsCertificate<'a> {
+    ghost content = { specs.tbs_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let mut total = version_len(self.version)?;
+        total = sum(total, self.serial_number.encoded_len()?)?;
+        total = sum(total, self.signature.encoded_len()?)?;
+        total = sum(total, self.issuer.encoded_len()?)?;
+        total = sum(total, self.validity.encoded_len()?)?;
+        total = sum(total, self.subject.encoded_len()?)?;
+        total = sum(total, self.subject_public_key_info.encoded_len()?)?;
+        total = sum(total, bits_len(1, &self.issuer_unique_id)?)?;
+        total = sum(total, bits_len(2, &self.subject_unique_id)?)?;
+        sum(total, extensions_len(&self.extensions)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = write_version(self.version, out);
+        let _ = self.serial_number.encode(out);
+        let _ = self.signature.encode(out);
+        let _ = self.issuer.encode(out);
+        let _ = self.validity.encode(out);
+        let _ = self.subject.encode(out);
+        let _ = self.subject_public_key_info.encode(out);
+        let _ = write_bits(1, &self.issuer_unique_id, out);
+        let _ = write_bits(2, &self.subject_unique_id, out);
+        let _ = write_extensions(&self.extensions, out);
+    }
+}
+
+impl<'a> FixedTag for TbsCertificate<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for TbsCertificate<'a> {
+    ghost encoding = { specs.tbs_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for TbsCertificate<'a> {
+    ghost fits = { specs.tbs_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.tbs_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<TbsCertificate<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let version = read_version(&mut fields)?;
+        let serial_number = SerialNumber::decode(&mut fields)?;
+        let signature = AlgorithmIdentifierRef::decode(&mut fields)?;
+        let issuer = Name::decode(&mut fields)?;
+        let validity = Validity::decode(&mut fields)?;
+        let subject = Name::decode(&mut fields)?;
+        let subject_public_key_info = SubjectPublicKeyInfoRef::decode(&mut fields)?;
+        let issuer_unique_id = read_bits(&mut fields, 1)?;
+        let subject_unique_id = read_bits(&mut fields, 2)?;
+        let extensions = read_extensions(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(TbsCertificate {
+            version,
+            serial_number,
+            signature,
+            issuer,
+            validity,
+            subject,
+            subject_public_key_info,
+            issuer_unique_id,
+            subject_unique_id,
+            extensions,
+        })
+    }
+}
+
+/// Certificate ::= SEQUENCE { tbsCertificate TBSCertificate, signatureAlgorithm AlgorithmIdentifier,
+/// signatureValue BIT STRING }. Reading one doesn't check it: not the signature, nor the chain, nor the dates.
+#[derive(Drop)]
+pub struct Certificate<'a> {
+    pub tbs_certificate: TbsCertificate<'a>,
+    pub signature_algorithm: AlgorithmIdentifierRef<'a>,
+    pub signature: BitStringRef<'a>,
+}
+
+impl<'a> EncodeValue for Certificate<'a> {
+    ghost content = { specs.certificate_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let tbs = self.tbs_certificate.encoded_len()?;
+        let algorithm = self.signature_algorithm.encoded_len()?;
+        let signature = self.signature.encoded_len()?;
+        sum(tbs, sum(algorithm, signature)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.tbs_certificate.encode(out);
+        let _ = self.signature_algorithm.encode(out);
+        let _ = self.signature.encode(out);
+    }
+}
+
+impl<'a> FixedTag for Certificate<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for Certificate<'a> {
+    ghost encoding = { specs.certificate_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for Certificate<'a> {
+    ghost fits = { specs.certificate_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.certificate_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Certificate<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let tbs_certificate = TbsCertificate::decode(&mut fields)?;
+        let signature_algorithm = AlgorithmIdentifierRef::decode(&mut fields)?;
+        let signature = BitStringRef::decode(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(Certificate { tbs_certificate, signature_algorithm, signature })
+    }
+}
+
+// ---- Extensions of RFC 5280, section 4.2.1
+
+/// SubjectKeyIdentifier ::= KeyIdentifier ::= OCTET STRING
+pub type SubjectKeyIdentifier<'a> = OctetStringRef<'a>;
+
+/// ExtendedKeyUsage ::= SEQUENCE SIZE (1..MAX) OF KeyPurposeId, where KeyPurposeId ::= OBJECT IDENTIFIER
+pub type ExtendedKeyUsage = Vec<ObjectIdentifier>;
+
+/// Reads `BOOLEAN DEFAULT FALSE`: absent for FALSE, and TRUE if it is there.
+fn read_default_false<'a>(reader: &mut SliceReader<'a>) -> Result<bool>
+    ensures found { (it : _) → result ≡ Ok it → Reads specs.critical_encoding specs.any_bool reader.old it reader.new }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.any_bool other →
+        specs.NotStart Boolean rest → reader.old ≡ specs.critical_encoding other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.any_bool other → specs.NotStart Boolean rest →
+        reader.old ≢ specs.critical_encoding other ++ rest)
+    }
+{
+    if Tag::Boolean.starts(reader.remaining()).is_none() {
+        return Ok(false);
+    }
+    let mut inner = *reader;
+    let value = bool::decode(&mut inner)?;
+    if !value {
+        // FALSE is the DEFAULT, so DER leaves it out.
+        return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Boolean }));
+    }
+    *reader = inner;
+    Ok(true)
+}
+
+/// Reads `INTEGER (0..255) OPTIONAL`.
+fn read_small<'a>(reader: &mut SliceReader<'a>) -> Result<Option<u8>>
+    ensures found { (it : _) → result ≡ Ok it → Reads specs.small_encoding specs.small_fits reader.old it reader.new }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.small_fits other →
+        specs.NotStart Integer rest → reader.old ≡ specs.small_encoding other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.small_fits other → specs.NotStart Integer rest →
+        reader.old ≢ specs.small_encoding other ++ rest)
+    }
+{
+    if Tag::Integer.starts(reader.remaining()).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(u8::decode(reader)?))
+}
+
+/// The length of an optional small INTEGER
+fn small_len(value: Option<u8>) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.small_encoding value) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.small_encoding value) }
+{
+    match value {
+        None => Ok(Length::new(0)),
+        Some(value) => value.encoded_len(),
+    }
+}
+
+/// Writes an optional small INTEGER.
+fn write_small(value: Option<u8>, out: &mut Vec<u8>) -> Result<()>
+    ensures ok { (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.small_encoding value }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old) × (2 ^ 32 ≤ length (specs.small_encoding value))
+    }
+{
+    match value {
+        None => Ok(()),
+        Some(value) => value.encode(out),
+    }
+}
+
+/// BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER (0..MAX) OPTIONAL }. As in the
+/// crate, the path length is a `u8`.
+#[derive(Clone, Copy, Drop)]
+pub struct BasicConstraints {
+    pub ca: bool,
+    pub path_len_constraint: Option<u8>,
+}
+
+impl EncodeValue for BasicConstraints {
+    ghost content = { specs.basic_content };
+
+    fn value_len(&self) -> Result<Length> {
+        sum(critical_len(self.ca), small_len(self.path_len_constraint)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        write_critical(self.ca, out);
+        let _ = write_small(self.path_len_constraint, out);
+    }
+}
+
+impl FixedTag for BasicConstraints {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl Encode for BasicConstraints {
+    ghost encoding = { specs.basic_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for BasicConstraints {
+    ghost fits = { specs.basic_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.basic_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<BasicConstraints> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let ca = read_default_false(&mut fields)?;
+        let path_len_constraint = read_small(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(BasicConstraints { ca, path_len_constraint })
+    }
+}

@@ -1,0 +1,16 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Fields
+pub mod Times
+pub mod Optional
+pub mod Starts
+pub mod Tbs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil
+
+pub ruleset default_tactic = (auto, append-nil)

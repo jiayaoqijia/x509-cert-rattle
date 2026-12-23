@@ -1,0 +1,74 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! NULL: no content
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// The one value of NULL
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct Null;
+
+impl EncodeValue for Null {
+    ghost content = { specs.null_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(0))
+    }
+
+    #[inline]
+    fn encode_value(&self, _out: &mut Vec<u8>) {}
+}
+
+impl FixedTag for Null {
+    ghost the_tag = { types.Null };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Null
+    }
+}
+
+impl<'a> DecodeValue<'a> for Null {
+    ghost fits = { specs.any_fits };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<Null> {
+        if content.len() != 0 {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Null }));
+        }
+        Ok(Null)
+    }
+}
+
+impl crate::encode::Encode for Null {
+    ghost encoding = { specs.fixed_encoding types.Null specs.null_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for Null {
+    ghost fits = { specs.Fixed_fits types.Null specs.null_content specs.any_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Null (specs.null_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<Null> {
+        crate::decode::decode_fixed(reader)
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "x509-cert-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use x509-cert-rattle, the proved X.509 certificate reader and writer for Rattle after RustCrypto's x509-cert: each certificate has one encoding, and from_der reads exactly the encodings. It doesn't verify certificates. For research only.",
+  "plugins": [
+    {
+      "name": "x509-cert-rattle",
+      "source": "./",
+      "description": "Use x509-cert-rattle, the proved X.509 certificate reader and writer for Rattle after RustCrypto's x509-cert: each certificate has one encoding, and from_der reads exactly the encodings. It doesn't verify certificates. For research only."
+    }
+  ]
+}

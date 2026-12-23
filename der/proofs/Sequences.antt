@@ -1,0 +1,390 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- SEQUENCE OF and SET OF: how long the items are, writing them, and reading them one by one
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sequences ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.der.crate.needs as needs
+from Rattle.der.specs use Each, Forced, all_of, bytes_le, sorted
+from Rattle.der.specs.Lemmas.Items use
+    and_left, not_true, sorted-at, forced-unsorted, sorted-more, take_front, all_of-push, all_of-take_le, all_of-take_next, each-push, forced-end, forced-push, forced-start, forced-stuck,
+    sorted-pair, sorted-push
+from RattleGenerated.Prelude use Err, Ok, Result, inl, inr
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-drop, take, take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from native.Bool use eqb, ltb
+from RattleGenerated.Prelude use Some, ◌↔◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub sequence-items_len-returns-in_err-size-clause-error {𝓁} : needs.sequence-items_len-returns-in_err-size-clause-error-goal {𝓁}
+sequence-items_len-returns-in_err-size-clause-error generics known _ _ =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items.now in
+    let i = known.loop-i.i in
+    let x = known.element-items.value in
+    let big = known.encoded_len-size.ensures.error known.in_err-size.field-0 known.in_err-size.is in
+    let next = all_of-take_next encoding items i x known.element-items.is in
+    omega only (big, all_of-take_le encoding items (i + 1), ap length next,
+      length-append (all_of encoding (take i items)) (encoding x))
+
+pub sequence-items_len-returns-then-total-clause-error {𝓁} : needs.sequence-items_len-returns-then-total-clause-error-goal {𝓁}
+sequence-items_len-returns-then-total-clause-error generics known _ _ =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items.now in
+    let i = known.loop-i.i in
+    let x = known.element-items.value in
+    let size = known.encoded_len-size.ensures.ok known.in_ok-size.field-0 known.in_ok-size.is in
+    let next = all_of-take_next encoding items i x known.element-items.is in
+    omega only (known.if-total.is, known.total.is, known.value.ensures.value, size, known.loop-i.invariant.0,
+      all_of-take_le encoding items (i + 1), ap length next, length-append (all_of encoding (take i items)) (encoding x))
+
+pub sequence-items_len-loop-i-preserved {𝓁} : needs.sequence-items_len-loop-i-preserved-goal {𝓁}
+sequence-items_len-loop-i-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items.now in
+    let i = known.loop-i.i in
+    let x = known.element-items.value in
+    let size = known.encoded_len-size.ensures.ok known.in_ok-size.field-0 known.in_ok-size.is in
+    let next = all_of-take_next encoding items i x known.element-items.is in
+    let count : known.total.result ≡ length (all_of encoding (take (i + 1) items)) =
+      omega only (known.total.is, known.value.ensures.value, size, known.loop-i.invariant.0, ap length next,
+        length-append (all_of encoding (take i items)) (encoding x)) in
+    ( count ∙ ap (λ j. length (all_of encoding (take j items))) (sym known.i.is)
+    , omega only (known.if-total.is)
+    , omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value) )
+
+pub sequence-items_len-returns-clause-ok {𝓁} : needs.sequence-items_len-returns-clause-ok-goal {𝓁}
+sequence-items_len-returns-clause-ok generics known it is =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items.now in
+    let same : known.new-2.result ≡ it = cc (is) in
+    let all : take known.loop-i.i items ≡ items =
+      take_of_length-le items (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    ap (λ l. l.field-0) (sym same) ∙ known.new-2.ensures.value ∙ known.loop-i.invariant.0
+    ∙ ap (λ l. length (all_of encoding l)) all
+
+pub sequence-encode_items-loop-i-preserved {𝓁} : needs.sequence-encode_items-loop-i-preserved-goal {𝓁}
+sequence-encode_items-loop-i-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items.now in
+    let i = known.loop-i.i in
+    let x = known.element-items.value in
+    let next = all_of-take_next encoding items i x known.element-items.is in
+    let written : known.borrow-encode.new ≡ known.loop-i.out ++ encoding x =
+      elim known.encode.result as (λ r. known.encode.result ≡ r → known.borrow-encode.new ≡ known.loop-i.out ++ encoding x) [
+          Ok it ↦ λ e. (known.encode.ensures.ok it e).0
+        | Err error ↦ λ e.
+            let big = (known.encode.ensures.error error e).1 in
+            absurd (omega only (big, known.requires, all_of-take_le encoding items (i + 1), ap length next,
+              length-append (all_of encoding (take i items)) (encoding x)))
+      ] refl in
+    ( written ∙ ap (λ o. o ++ encoding x) known.loop-i.invariant.0
+      ∙ append_assoc known.args.out.old (all_of encoding (take i items)) (encoding x)
+      ∙ ap (λ l. known.args.out.old ++ l) (sym next)
+      ∙ ap (λ j. known.args.out.old ++ all_of encoding (take j items)) (sym known.i.is)
+    , omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value) )
+
+pub sequence-encode_items-returns {𝓁} : needs.sequence-encode_items-returns-goal {𝓁}
+sequence-encode_items-returns generics known =
+    let items = known.args.items.now in
+    let all : take known.loop-i.i items ≡ items =
+      take_of_length-le items (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    known.end-out ∙ known.loop-i.invariant.0 ∙ ap (λ l. known.args.out.old ++ all_of generics.T-Encode.encoding l) all
+
+-- ---- Reading items one after the other
+
+-- A reader that is not finished has a byte left.
+not_nil : (xs : List ℕ) (b : Bool) → b ≡ false → ((b ≡ true) ↔ (xs ≡ [])) → 0 < length xs
+not_nil [] b off iff = absurd (cc (off, iff.1 refl))
+not_nil (x ∷ xs) _ _ _ = omega
+
+none_left : (xs : List ℕ) (b : Bool) → b ≡ true → ((b ≡ true) ↔ (xs ≡ [])) → length xs ≡ 0
+none_left xs b on iff = ap length (iff.0 on)
+
+pub sequence-decode_items-loop-reader-preserved {𝓁} : needs.sequence-decode_items-loop-reader-preserved-goal {𝓁}
+sequence-decode_items-loop-reader-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let fits = generics.T-Decode.fits in
+    let before = known.loop-reader.invariant in
+    let values = known.loop-reader.items in
+    let value = known.in_ok-item.field-0 in
+    let after = known.borrow-decode.new in
+    let content = known.args.content.now in
+    let found = known.decode-item.ensures.found value known.in_ok-item.is in
+    let pushed : known.borrow-push.new ≡ values ++ [ value ] = known.push.ensures.value in
+    let some_left : 0 < length known.loop-reader.reader =
+      not_nil known.loop-reader.reader known.is_finished.result known.loop-reader-test.is known.is_finished.ensures.value in
+    ( before.0
+      ∙ ap (λ it. all_of encoding values ++ it) found.1
+      ∙ sym (append_assoc (all_of encoding values) (encoding value) after)
+      ∙ ap (λ it. it ++ after) (sym (ap (all_of encoding) pushed ∙ all_of-push encoding values value))
+    , subst (Each fits) (sym pushed) (each-push fits values value before.1 found.0)
+    , subst (λ it. Forced encoding fits content it after) (sym pushed)
+        (forced-push encoding fits content values known.loop-reader.reader before.2 value after some_left
+          (known.decode-item.ensures.only value known.in_ok-item.is)) )
+
+pub sequence-decode_items-returns-in_err-item-clause-missing {𝓁} :
+    needs.sequence-decode_items-returns-in_err-item-clause-missing-goal {𝓁}
+sequence-decode_items-returns-in_err-item-clause-missing generics known _ _ others each same =
+    let some_left : 0 < length known.loop-reader.reader =
+      not_nil known.loop-reader.reader known.is_finished.result known.loop-reader-test.is known.is_finished.ensures.value in
+    forced-stuck generics.T-Encode.encoding generics.T-Decode.fits known.args.content.now known.loop-reader.items
+      known.loop-reader.reader known.loop-reader.invariant.2 some_left
+      (known.decode-item.ensures.missing known.in_err-item.field-0 known.in_err-item.is).1 others each same
+
+pub sequence-decode_items-returns-clause-only {𝓁} : needs.sequence-decode_items-returns-clause-only-goal {𝓁}
+sequence-decode_items-returns-clause-only generics known it is others each same =
+    let value : it ≡ known.loop-reader.items = cc (is) in
+    value
+    ∙ forced-end generics.T-Encode.encoding generics.T-Decode.fits known.args.content.now known.loop-reader.items
+        known.loop-reader.reader known.loop-reader.invariant.2 generics.T-Decode.some
+        (none_left known.loop-reader.reader known.is_finished.result known.loop-reader-test.is
+          known.is_finished.ensures.value)
+        others each same
+
+-- ---- Comparing encodings
+
+le_step : (a b : List ℕ) (i x y : ℕ) → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y →
+    bytes_le (drop i a) (drop i b) ≡ (ltb x y || (eqb x y && bytes_le (drop (i + 1) a) (drop (i + 1) b)))
+le_step a b i x y at_a at_b = rw (drop_next a i at_a, drop_next b i at_b) refl
+
+le_nil : (xs : List ℕ) → 0 < length xs → bytes_le xs [] ≡ false
+le_nil [] none = absurd (omega only (none))
+le_nil (x ∷ xs) _ = refl
+
+pub sequence-bytes_le-returns-then-i-len {𝓁} : needs.sequence-bytes_le-returns-then-i-len-goal {𝓁}
+sequence-bytes_le-returns-then-i-len known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    sym (le_nil (drop i a) (omega only (length-drop i a, known.loop-i-test.is, known.len.ensures.value)))
+    ∙ ap (λ t. bytes_le (drop i a) t)
+        (sym (drop_of_length-le b (omega only (known.if-i-len.is, known.len-2.ensures.value))))
+    ∙ known.loop-i.invariant.0
+
+pub sequence-bytes_le-returns-then-a-b {𝓁} : needs.sequence-bytes_le-returns-then-a-b-goal {𝓁}
+sequence-bytes_le-returns-then-a-b known =
+    let step = le_step known.args.a.now known.args.b.now known.loop-i.i known.element-a.value known.element-b.value
+      known.element-a.is known.element-b.is in
+    let first : ltb known.element-a.value known.element-b.value ≡ true = grind only (known.if-a-b.is) in
+    sym (rw first at step) ∙ known.loop-i.invariant.0
+
+pub sequence-bytes_le-returns-then-a-b-2 {𝓁} : needs.sequence-bytes_le-returns-then-a-b-2-goal {𝓁}
+sequence-bytes_le-returns-then-a-b-2 known =
+    let step = le_step known.args.a.now known.args.b.now known.loop-i.i known.element-a.value known.element-b.value
+      known.element-a.is known.element-b.is in
+    let first : ltb known.element-a.value known.element-b.value ≡ false = grind only (known.if-a-b.is) in
+    let same : eqb known.element-a.value known.element-b.value ≡ false = grind only (known.if-a-b-2.is) in
+    sym (rw (first, same) at step) ∙ known.loop-i.invariant.0
+
+pub sequence-bytes_le-loop-i-preserved {𝓁} : needs.sequence-bytes_le-loop-i-preserved-goal {𝓁}
+sequence-bytes_le-loop-i-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let step = le_step a b known.loop-i.i known.element-a.value known.element-b.value
+      known.element-a.is known.element-b.is in
+    let first : ltb known.element-a.value known.element-b.value ≡ false = grind only (known.if-a-b.is) in
+    let same : eqb known.element-a.value known.element-b.value ≡ true = grind only (known.if-a-b.is, known.if-a-b-2.is) in
+    ( ap (λ j. bytes_le (drop j a) (drop j b)) known.i.is ∙ sym (rw (first, same) at step) ∙ known.loop-i.invariant.0
+    , omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value)
+    , omega only (known.i.is, known.if-i-len.is, known.len-2.ensures.value) )
+
+-- ---- SET OF: the items in order
+
+cut : (before reader x y : List ℕ) (n m : ℕ) → before ≡ reader → reader ≡ x ++ y → n ≡ length before → m ≡ length y →
+    take (n - m) before ≡ x
+cut before reader x y n m eb er en em = rw (en, em, eb, er) (take_front x y)
+
+pub sequence-decode_set_items-loop-reader-preserved {𝓁} : needs.sequence-decode_set_items-loop-reader-preserved-goal {𝓁}
+sequence-decode_set_items-loop-reader-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let fits = generics.T-Decode.fits in
+    let before = known.loop-reader.invariant in
+    let values = known.loop-reader.items in
+    let value = known.in_ok-item.field-0 in
+    let after = known.borrow-decode.new in
+    let content = known.args.content.now in
+    let found = known.decode-item.ensures.found value known.in_ok-item.is in
+    let pushed : known.borrow-push.new ≡ values ++ [ value ] = known.push.ensures.value in
+    let some_left : 0 < length known.loop-reader.reader =
+      not_nil known.loop-reader.reader known.is_finished.result known.loop-reader-test.is known.is_finished.ensures.value in
+    let read : known.index-current.result.now ≡ encoding value =
+      known.index-current.ensures.value
+      ∙ cut known.remaining-before.result.now known.loop-reader.reader (encoding value) after known.len.result
+          known.remaining_len.result known.remaining-before.ensures.value found.1 known.len.ensures.value
+          known.remaining_len.ensures.value in
+    let order : (values ≡ []) ⊎ ((front : _) × (last : _) × (values ≡ front ++ [ last ])
+        × (bytes_le (encoding last) (encoding value) ≡ true)) =
+      elim before.4 [
+          inl empty ↦ inl empty
+        | inr known_last ↦
+            elim known.not-then-len-gt0.branch [
+                inl way ↦
+                  absurd (omega only (way.if-len-gt0.is, known.len-2.ensures.value, ap length known_last.2,
+                    length-append known_last.0 [ known_last.1 ]))
+              | inr way ↦
+                  inr ( known_last.0 , known_last.1 , known_last.2
+                      , ap (λ p. bytes_le p (encoding value)) (sym known_last.3)
+                        ∙ ap (λ c. bytes_le known.loop-reader.previous.now c) (sym read)
+                        ∙ sym way.bytes_le.ensures.value ∙ way.if-not-bytes_le.is )
+            ]
+      ] in
+    ( before.0
+      ∙ ap (λ it. all_of encoding values ++ it) found.1
+      ∙ sym (append_assoc (all_of encoding values) (encoding value) after)
+      ∙ ap (λ it. it ++ after) (sym (ap (all_of encoding) pushed ∙ all_of-push encoding values value))
+    , subst (Each fits) (sym pushed) (each-push fits values value before.1 found.0)
+    , subst (λ it. Forced encoding fits content it after) (sym pushed)
+        (forced-push encoding fits content values known.loop-reader.reader before.2 value after some_left
+          (known.decode-item.ensures.only value known.in_ok-item.is))
+    , subst (λ v. sorted (map encoding v) ≡ true) (sym pushed) (sorted-more encoding values value before.3 order)
+    , inr (values , value , pushed , read) )
+
+pub sequence-decode_set_items-returns-then-not-bytes_le-clause-missing {𝓁} :
+    needs.sequence-decode_set_items-returns-then-not-bytes_le-clause-missing-goal {𝓁}
+sequence-decode_set_items-returns-then-not-bytes_le-clause-missing generics known _ _ others each ordered same =
+    let encoding = generics.T-Encode.encoding in
+    let before = known.loop-reader.invariant in
+    let value = known.in_ok-item.field-0 in
+    let after = known.borrow-decode.new in
+    let found = known.decode-item.ensures.found value known.in_ok-item.is in
+    let some_left : 0 < length known.loop-reader.reader =
+      not_nil known.loop-reader.reader known.is_finished.result known.loop-reader-test.is known.is_finished.ensures.value in
+    let read : known.index-current.result.now ≡ encoding value =
+      known.index-current.ensures.value
+      ∙ cut known.remaining-before.result.now known.loop-reader.reader (encoding value) after known.len.result
+          known.remaining_len.result known.remaining-before.ensures.value found.1 known.len.ensures.value
+          known.remaining_len.ensures.value in
+    elim before.4 [
+        inl empty ↦ omega only (known.if-len-gt0.is, known.len-2.ensures.value, ap length empty)
+      | inr known_last ↦
+          let unordered : bytes_le (encoding known_last.1) (encoding value) ≡ false =
+            ap (λ p. bytes_le p (encoding value)) (sym known_last.3)
+            ∙ ap (λ c. bytes_le known.loop-reader.previous.now c) (sym read)
+            ∙ sym known.bytes_le.ensures.value ∙ known.if-not-bytes_le.is in
+          forced-unsorted encoding generics.T-Decode.fits known.args.content.now known.loop-reader.items
+            known.loop-reader.reader before.2 some_left known_last.0 known_last.1 known_last.2 value after
+            (known.decode-item.ensures.only value known.in_ok-item.is) unordered others each ordered same
+    ]
+
+pub sequence-decode_set_items-returns-in_err-item-clause-missing {𝓁} :
+    needs.sequence-decode_set_items-returns-in_err-item-clause-missing-goal {𝓁}
+sequence-decode_set_items-returns-in_err-item-clause-missing generics known _ _ others each _ same =
+    let some_left : 0 < length known.loop-reader.reader =
+      not_nil known.loop-reader.reader known.is_finished.result known.loop-reader-test.is known.is_finished.ensures.value in
+    forced-stuck generics.T-Encode.encoding generics.T-Decode.fits known.args.content.now known.loop-reader.items
+      known.loop-reader.reader known.loop-reader.invariant.2 some_left
+      (known.decode-item.ensures.missing known.in_err-item.field-0 known.in_err-item.is).1 others each same
+
+pub sequence-decode_set_items-returns-clause-only {𝓁} : needs.sequence-decode_set_items-returns-clause-only-goal {𝓁}
+sequence-decode_set_items-returns-clause-only generics known it is others each same =
+    let value : it ≡ known.loop-reader.items = cc (is) in
+    value
+    ∙ forced-end generics.T-Encode.encoding generics.T-Decode.fits known.args.content.now known.loop-reader.items
+        known.loop-reader.reader known.loop-reader.invariant.2 generics.T-Decode.some
+        (none_left known.loop-reader.reader known.is_finished.result known.loop-reader-test.is
+          known.is_finished.ensures.value)
+        others each same
+
+-- ---- SetOfVec::from_sorted
+
+pub sequence-impl-SetOfVec-T-from_sorted-returns-then-is_err-clause-error {𝓁} :
+    needs.sequence-impl-SetOfVec-T-from_sorted-returns-then-is_err-clause-error-goal {𝓁}
+sequence-impl-SetOfVec-T-from_sorted-returns-then-is_err-clause-error generics known _ _ =
+    let encoding = generics.T-Encode.encoding in
+    let i = known.loop-i.i in
+    let value = known.element-value.value in
+    let at : get_elem? known.args.items i ≡ Some value =
+      ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let big : 2 ^ 32 ≤ length (encoding value) =
+      elim known.encode.result as (λ r. known.encode.result ≡ r → 2 ^ 32 ≤ length (encoding value)) [
+          Ok it ↦ λ e. absurd (cc (rw e at known.is_err.ensures.value, known.if-is_err.is))
+        | Err error ↦ λ e. (known.encode.ensures.error error e).1
+      ] refl in
+    inr (i , value , at , big)
+
+pub sequence-impl-SetOfVec-T-from_sorted-returns-then-not-bytes_le-clause-error {𝓁} :
+    needs.sequence-impl-SetOfVec-T-from_sorted-returns-then-not-bytes_le-clause-error-goal {𝓁}
+sequence-impl-SetOfVec-T-from_sorted-returns-then-not-bytes_le-clause-error generics known _ _ =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items in
+    let i = known.loop-i.i in
+    let value = known.element-value.value in
+    let at : get_elem? items i ≡ Some value =
+      ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let current : known.borrow-encode.new ≡ encoding value =
+      elim known.encode.result as (λ r. known.encode.result ≡ r → known.borrow-encode.new ≡ encoding value) [
+          Ok it ↦ λ e.
+            (known.encode.ensures.ok it e).0 ∙ ap (λ o. o ++ encoding value) known.new-current.ensures.value
+        | Err error ↦ λ e. absurd (cc (rw e at known.is_err.ensures.value, known.if-is_err.is))
+      ] refl in
+    elim known.loop-i.invariant.1 [
+        inl first ↦ absurd (omega only (first, known.if-i-gt0.is))
+      | inr earlier ↦
+          let x = earlier.0 in
+          let unordered : bytes_le (encoding x) (encoding value) ≡ false =
+            ap (λ p. bytes_le p (encoding value)) (sym earlier.2 ∙ sym known.deref-then-i-gt0.ensures.value)
+            ∙ ap (λ c. bytes_le known.deref-then-i-gt0.result.now c) (sym current ∙ sym known.deref-then-i-gt0-2.ensures.value)
+            ∙ sym known.bytes_le.ensures.value ∙ known.if-not-bytes_le.is in
+          let next : suc (i - 1) ≡ i = omega only (known.if-i-gt0.is) in
+          inl (not_true (sorted (map encoding items)) (λ whole.
+            cc (unordered, sorted-at encoding items (i - 1) x value earlier.1 (ap (λ k. get_elem? items k) next ∙ at) whole)))
+    ]
+
+pub sequence-impl-SetOfVec-T-from_sorted-loop-i-preserved {𝓁} :
+    needs.sequence-impl-SetOfVec-T-from_sorted-loop-i-preserved-goal {𝓁}
+sequence-impl-SetOfVec-T-from_sorted-loop-i-preserved generics known =
+    let encoding = generics.T-Encode.encoding in
+    let items = known.args.items in
+    let i = known.loop-i.i in
+    let value = known.element-value.value in
+    let at : get_elem? items i ≡ Some value =
+      ap (λ l. get_elem? l i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let current : known.borrow-encode.new ≡ encoding value =
+      elim known.encode.result as (λ r. known.encode.result ≡ r → known.borrow-encode.new ≡ encoding value) [
+          Ok it ↦ λ e.
+            (known.encode.ensures.ok it e).0 ∙ ap (λ o. o ++ encoding value) known.new-current.ensures.value
+        | Err error ↦ λ e. absurd (cc (rw e at known.is_err.ensures.value, known.if-is_err.is))
+      ] refl in
+    let order : (take i items ≡ []) ⊎ ((front : _) × (last : _) × (take i items ≡ front ++ [ last ])
+        × (bytes_le (encoding last) (encoding value) ≡ true)) =
+      elim known.not-then-i-gt0.branch [
+          inl way ↦
+            let zero_i : i ≡ 0 = omega only (way.if-i-gt0.is) in
+            inl (ap (λ k. take k items) zero_i)
+        | inr way ↦
+            elim known.loop-i.invariant.1 [
+                inl first ↦ absurd (omega only (first, way.if-i-gt0.is))
+              | inr earlier ↦
+                  let x = earlier.0 in
+                  let back : (i - 1) + 1 ≡ i = omega only (way.if-i-gt0.is) in
+                  inr ( take (i - 1) items , x
+                      , ap (λ k. take k items) (sym back) ∙ take_next items (i - 1) earlier.1
+                      , ap (λ p. bytes_le p (encoding value)) (sym earlier.2 ∙ sym way.deref-then-i-gt0.ensures.value)
+                        ∙ ap (λ c. bytes_le way.deref-then-i-gt0.result.now c)
+                            (sym current ∙ sym way.deref-then-i-gt0-2.ensures.value)
+                        ∙ sym way.bytes_le.ensures.value ∙ way.if-not-bytes_le.is )
+            ]
+      ] in
+    let grown : take known.i.result items ≡ take i items ++ [ value ] =
+      ap (λ k. take k items) known.i.is ∙ take_next items i at in
+    ( ap (λ l. sorted (map encoding l)) grown ∙ sorted-more encoding (take i items) value known.loop-i.invariant.0 order
+    , let back : known.i.result - 1 ≡ i = omega only (known.i.is) in
+      inr (value , ap (λ k. get_elem? items k) back ∙ at , current)
+    , omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value) )
+
+pub sequence-impl-SetOfVec-T-from_sorted-returns-clause-ok {𝓁} :
+    needs.sequence-impl-SetOfVec-T-from_sorted-returns-clause-ok-goal {𝓁}
+sequence-impl-SetOfVec-T-from_sorted-returns-clause-ok generics known it is =
+    let items = known.args.items in
+    let all : take known.loop-i.i items ≡ items =
+      take_of_length-le items (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+    ( cc (is)
+    , ap (λ l. sorted (map generics.T-Encode.encoding l)) (sym all) ∙ known.loop-i.invariant.0 )

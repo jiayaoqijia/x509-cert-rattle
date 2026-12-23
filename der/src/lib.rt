@@ -1,0 +1,120 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! DER, the Distinguished Encoding Rules of ASN.1, with the interface of the Rust crate `der`
+//!
+//! `specs/Encoding.antt` defines the encoding of each type. `to_der` writes it, and `from_der` gives a value exactly if
+//! the input is its encoding: each value has one encoding, and each input is the encoding of at most one value. Nothing
+//! here panics, recurses on its input, or allocates more than it returns.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod decode;
+mod encode;
+mod error;
+mod length;
+mod reader;
+mod reading;
+mod sequence;
+mod tag;
+
+mod any;
+mod bit_string;
+mod boolean;
+mod header;
+mod integer;
+mod strings;
+mod time;
+mod null;
+mod octet_string;
+mod optional;
+mod oid;
+
+pub use any::AnyRef;
+pub use bit_string::BitStringRef;
+pub use decode::{Decode, DecodeValue, decode_fixed};
+pub use encode::{Encode, EncodeValue, FixedTag, encode_fixed, encoded_len_fixed, tlv_len};
+pub use error::{Error, ErrorKind, Result};
+pub use length::Length;
+pub use header::Header;
+pub use integer::{IntRef, UintRef};
+pub use null::Null;
+pub use octet_string::OctetStringRef;
+pub use oid::ObjectIdentifier;
+pub use optional::{
+    context_tag, decode_explicit, decode_implicit, decode_optional, encode_explicit, encode_implicit, explicit_len,
+    implicit_len,
+};
+pub use reader::SliceReader;
+pub use time::{DateTime, GeneralizedTime, UtcTime};
+pub use sequence::{SequenceRef, SetOfVec, bytes_le, decode_items, decode_set_items, encode_items, items_len};
+pub use strings::{Ia5StringRef, PrintableStringRef, Utf8StringRef};
+
+/// The value whose encoding is exactly these bytes
+#[inline]
+pub fn from_der<'a, T: Decode<'a>>(bytes: &'a [u8]) -> Result<T>
+    ensures found { (it : _) → result ≡ Ok it → T-Decode.fits it × (bytes.now ≡ T-Encode.encoding it) }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) → T-Decode.fits other → bytes.now ≡ T-Encode.encoding other →
+        it ≡ other
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (it : _) → T-Decode.fits it → bytes.now ≢ T-Encode.encoding it
+    }
+{
+    T::from_der(bytes)
+}
+
+/// The class of a tag
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum Class {
+    Universal,
+    Application,
+    ContextSpecific,
+    Private,
+}
+
+/// The number of a tag of the class APPLICATION, CONTEXT-SPECIFIC or PRIVATE
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct TagNumber(pub u32);
+
+/// How a CONTEXT-SPECIFIC field holds its value: in a TLV of its own, or in place of the value's own tag
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum TagMode {
+    Explicit,
+    Implicit,
+}
+
+/// A tag, as the crate has them. Each has one identifier, `specs.identifier`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum Tag {
+    Boolean,
+    Integer,
+    BitString,
+    OctetString,
+    Null,
+    ObjectIdentifier,
+    Real,
+    Enumerated,
+    Utf8String,
+    RelativeOid,
+    Sequence,
+    Set,
+    NumericString,
+    PrintableString,
+    TeletexString,
+    VideotexString,
+    Ia5String,
+    UtcTime,
+    GeneralizedTime,
+    VisibleString,
+    GeneralString,
+    BmpString,
+    Application { constructed: bool, number: TagNumber },
+    ContextSpecific { constructed: bool, number: TagNumber },
+    Private { constructed: bool, number: TagNumber },
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,8 @@
+/bazel-*
+/MODULE.bazel.lock
+target/
+target-avx2/
+/build/
+/user.bazelrc
+/tests/**/Cargo.lock
+/bench/rust/Cargo.lock

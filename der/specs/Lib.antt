@@ -1,0 +1,13 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Encoding` says how DER writes each value: its identifier, its length and its content. `Items` says what it means to
+-- read and write a value of a type. Contracts mention nothing else. A reviewer can skip `Lemmas`.
+
+pub mod Encoding
+pub from Encoding use *
+pub mod Items
+pub from Items use *
+pub mod Reading
+pub from Reading use *
+pub mod Lemmas

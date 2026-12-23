@@ -1,0 +1,121 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be written, and how
+
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use identifier, length_bytes, tlv };
+
+/// The content of a value, without its tag and its length
+pub trait EncodeValue {
+    /// The content's bytes
+    ghost content: { Self → List ℕ };
+
+    /// How many bytes the content takes. It is an error if that is 2 ^ 32 or more.
+    fn value_len(&self) -> Result<Length>
+        ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (content self.now) }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (content self.now) };
+
+    /// Writes the content after what is in `out`.
+    fn encode_value(&self, out: &mut Vec<u8>)
+        requires { length (content self.now) < 2 ^ 32 }
+        ensures { out.new ≡ out.old ++ content self.now };
+}
+
+/// A type whose values all have one tag
+pub trait FixedTag {
+    ghost the_tag: { types.Tag };
+
+    fn tag() -> Tag
+        ensures { result ≡ the_tag };
+}
+
+/// A type whose values DER can write
+pub trait Encode {
+    /// The bytes of a value
+    ghost encoding: { Self → List ℕ };
+
+    /// How many bytes the encoding takes. It is an error if that is 2 ^ 32 or more.
+    fn encoded_len(&self) -> Result<Length>
+        ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (encoding self.now) }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (encoding self.now) };
+
+    /// Writes the encoding after what is in `out`. It is an error if it would take 2 ^ 32 bytes or more, and then
+    /// nothing is written.
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()>
+        ensures ok {
+            (it : _) → result ≡ Ok it → (out.new ≡ out.old ++ encoding self.now) × (length (encoding self.now) < 2 ^ 32)
+        }
+        ensures error {
+            (error : _) → result ≡ Err error → (out.new ≡ out.old) × (2 ^ 32 ≤ length (encoding self.now))
+        };
+
+    /// The encoding
+    final fn to_der(&self) -> Result<Vec<u8>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ Self-Encode.encoding self.now) × (length it < 2 ^ 32) }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (Self-Encode.encoding self.now) }
+    {
+        let size = self.encoded_len()?;
+        let mut out = Vec::with_capacity(size.value() as usize);
+        self.encode(&mut out)?;
+        Ok(out)
+    }
+}
+
+/// How many bytes a TLV takes with this tag and a content of `size` bytes. It is an error if that is 2 ^ 32 or more.
+#[inline]
+pub fn tlv_len(tag: Tag, size: Length) -> Result<Length>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        it.field-0 ≡ length (identifier tag) + length (length_bytes size.field-0) + size.field-0
+    }
+    ensures error {
+        (error : _) → result ≡ Err error →
+        2 ^ 32 ≤ length (identifier tag) + length (length_bytes size.field-0) + size.field-0
+    }
+{
+    let total = tag.encoded_len() as u64 + size.encoded_len() as u64 + size.0 as u64;
+    if total > u32::MAX as u64 {
+        return Err(Error::new(ErrorKind::Overflow));
+    }
+    Ok(Length::new(total as u32))
+}
+
+/// `encoded_len` of a type with a fixed tag
+#[inline]
+pub fn encoded_len_fixed<T: EncodeValue + FixedTag>(value: &T) -> Result<Length>
+    ensures ok {
+        (it : _) → result ≡ Ok it → it.field-0 ≡ length (tlv T-FixedTag.the_tag (T-EncodeValue.content value.now))
+    }
+    ensures error {
+        (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (tlv T-FixedTag.the_tag (T-EncodeValue.content value.now))
+    }
+{
+    let size = value.value_len()?;
+    tlv_len(T::tag(), size)
+}
+
+/// `encode` of a type with a fixed tag
+pub fn encode_fixed<T: EncodeValue + FixedTag>(value: &T, out: &mut Vec<u8>) -> Result<()>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        (out.new ≡ out.old ++ tlv T-FixedTag.the_tag (T-EncodeValue.content value.now))
+        × (length (tlv T-FixedTag.the_tag (T-EncodeValue.content value.now)) < 2 ^ 32)
+    }
+    ensures error {
+        (error : _) → result ≡ Err error →
+        (out.new ≡ out.old) × (2 ^ 32 ≤ length (tlv T-FixedTag.the_tag (T-EncodeValue.content value.now)))
+    }
+{
+    let size = value.value_len()?;
+    let tag = T::tag();
+    tlv_len(tag, size)?;
+    tag.write(out);
+    size.write(out);
+    value.encode_value(out);
+    Ok(())
+}

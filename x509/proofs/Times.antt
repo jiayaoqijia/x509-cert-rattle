@@ -1,0 +1,126 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A Time is read as a UTCTime if it starts with that tag, else as a GeneralizedTime.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Times ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true, inl, inr
+use Rattle.x509.crate.needs as needs
+from native.List use length
+from Rattle.der.specs use length_bytes
+from Rattle.der.specs use Fixed_fits, None_fits, Only, Reads, bytes_content, fixed_encoding, generalized_ok, identifier,
+    tlv, utc_ok
+from Rattle.der.specs.Lemmas.Lengths use tlv_parts
+from Rattle.der.specs.Lemmas.Tags use identifier_unique
+from Rattle.der.types use GeneralizedTime, Tag, UtcTime
+from Rattle.x509.specs use time_encoding, time_fits
+from Rattle.x509.types use General, Time, Utc
+from std.List use List, append_assoc, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A value with a tag starts with the tag's identifier.
+pub tlv_split : (tag : Tag) (content rest : List ℕ) → (r : List ℕ) × (tlv tag content ++ rest ≡ identifier tag ++ r)
+tlv_split tag content rest = (_, tlv_parts tag content rest)
+
+pub times_apart : (xs ys : List ℕ) → identifier UtcTime ++ xs ≡ identifier GeneralizedTime ++ ys → ⊥
+times_apart xs ys same =
+    let tags = (identifier_unique UtcTime GeneralizedTime xs ys omega omega same).0 in
+    cc tags
+
+pub some_of : (o : Option ℕ) (b : Bool) → b ≡ elim o [ Some _ ↦ true | None ↦ false ] → b ≡ true →
+    (n : ℕ) × (o ≡ Some n)
+some_of (Some n) b e t = (n, refl)
+some_of None b e t = absurd (cc (e, t))
+
+pub none_of : (o : Option ℕ) (b : Bool) → b ≡ elim o [ Some _ ↦ true | None ↦ false ] → b ≡ false → o ≡ None
+none_of (Some n) b e f = absurd (cc (e, f))
+none_of None b e f = refl
+
+abbrev UE : List ℕ → List ℕ
+UE = fixed_encoding UtcTime bytes_content
+
+abbrev UF : List ℕ → Type 0
+UF = Fixed_fits UtcTime bytes_content (λ it. utc_ok it ≡ true)
+
+abbrev GE : List ℕ → List ℕ
+GE = fixed_encoding GeneralizedTime bytes_content
+
+abbrev GF : List ℕ → Type 0
+GF = Fixed_fits GeneralizedTime bytes_content (λ it. generalized_ok it ≡ true)
+
+-- When the input starts with the UTCTime tag
+pub utc_only : (t old new : List ℕ) → (old ≡ UE t ++ new) → Only UE UF old t new →
+    Only time_encoding time_fits old (Utc t) new
+utc_only t old new found only (Utc x) rest fits same = let r = only x rest fits same in (ap Utc r.0, r.1)
+utc_only t old new found only (General x) rest fits same =
+    let a = tlv_split UtcTime t new in
+    let b = tlv_split GeneralizedTime x rest in
+    absurd (times_apart a.0 b.0 (sym a.1 ∙ sym found ∙ same ∙ b.1))
+
+pub utc_missing : (old d : List ℕ) → None_fits UE UF old → old ≡ identifier UtcTime ++ d →
+    None_fits time_encoding time_fits old
+utc_missing old d none start (Utc x) rest fits same = none x rest fits same
+utc_missing old d none start (General x) rest fits same =
+    let b = tlv_split GeneralizedTime x rest in
+    times_apart d b.0 (sym start ∙ same ∙ b.1)
+
+-- When it doesn't
+pub general_only : (t old new : List ℕ) → ((r : List ℕ) → old ≡ identifier UtcTime ++ r → ⊥) →
+    Only GE GF old t new → Only time_encoding time_fits old (General t) new
+general_only t old new apart only (General x) rest fits same = let r = only x rest fits same in (ap General r.0, r.1)
+general_only t old new apart only (Utc x) rest fits same =
+    let a = tlv_split UtcTime x rest in
+    absurd (apart a.0 (same ∙ a.1))
+
+pub general_missing : (old : List ℕ) → None_fits GE GF old → ((r : List ℕ) → old ≡ identifier UtcTime ++ r → ⊥) →
+    None_fits time_encoding time_fits old
+general_missing old none apart (General x) rest fits same = none x rest fits same
+general_missing old none apart (Utc x) rest fits same =
+    let a = tlv_split UtcTime x rest in
+    apart a.0 (same ∙ a.1)
+
+pub impl-Decode-a-for-Time-decode-returns-in_err-decode {𝓁} : needs.impl-Decode-a-for-Time-decode-returns-in_err-decode-goal {𝓁}
+impl-Decode-a-for-Time-decode-returns-in_err-decode known =
+    let s = some_of known.starts.result known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+    let start = known.starts.ensures.found s.0 s.1 in
+    let m = known.decode.ensures.missing known.in_err-decode.field-0 known.in_err-decode.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (m.0, utc_missing known.args.reader.old _ m.1 (sym known.remaining.ensures.value ∙ start.0
+        ∙ ap (λ r. identifier UtcTime ++ r) refl))
+    }
+
+pub impl-Decode-a-for-Time-decode-returns {𝓁} : needs.impl-Decode-a-for-Time-decode-returns-goal {𝓁}
+impl-Decode-a-for-Time-decode-returns known = elim known.if-is_some.branch [
+  inl way ↦
+    let t = way.in_ok-decode.field-0 in
+    let a = way.decode.ensures.found t way.in_ok-decode.is in
+    let o = way.decode.ensures.only t way.in_ok-decode.is in
+    record {
+      found = λ it is. let e : it ≡ Utc t = cc (is, way.value-is) in
+        subst (λ x. Reads time_encoding time_fits known.args.reader.old x known.args.reader.new) (sym e) a;
+      only = λ it is. let e : it ≡ Utc t = cc (is, way.value-is) in
+        subst (λ x. Only time_encoding time_fits known.args.reader.old x known.args.reader.new) (sym e)
+          (utc_only t known.args.reader.old known.args.reader.new a.1 o);
+      missing = λ _ is. absurd (cc (is, way.value-is))
+    }
+  | inr way ↦
+    let none = none_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+    let apart : (r : List ℕ) → known.args.reader.old ≡ identifier UtcTime ++ r → ⊥ =
+      λ r same. known.starts.ensures.missing none r (known.remaining.ensures.value ∙ same) in
+    let t = way.in_ok-decode-2.field-0 in
+    let a = way.decode-else-is_some.ensures.found t way.in_ok-decode-2.is in
+    let o = way.decode-else-is_some.ensures.only t way.in_ok-decode-2.is in
+    record {
+      found = λ it is. let e : it ≡ General t = cc (is, way.value-is) in
+        subst (λ x. Reads time_encoding time_fits known.args.reader.old x known.args.reader.new) (sym e) a;
+      only = λ it is. let e : it ≡ General t = cc (is, way.value-is) in
+        subst (λ x. Only time_encoding time_fits known.args.reader.old x known.args.reader.new) (sym e)
+          (general_only t known.args.reader.old known.args.reader.new apart o);
+      missing = λ _ is. absurd (cc (is, way.value-is))
+    }
+]

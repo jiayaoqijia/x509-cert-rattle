@@ -1,0 +1,461 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading and writing the fields of a SEQUENCE one after the other
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fields ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤, Bool, Err, None, Ok, Result, Some, false, true, ◌↔◌, inl, inr
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use Only, Reads, None_fits, Fixed_fits, any_fits, boolean, fixed_encoding, identifier, tlv
+from Rattle.der.specs.Lemmas.Tags use identifier_unique
+from Rattle.der.specs.Lemmas.Lengths use tlv_parts
+from Rattle.der.types use Boolean, OctetString, Sequence
+from std.Logic use ◌⊎◌
+from Rattle.spki.specs use any_encoding, oid_encoding, oid_fits
+from Rattle.spki.specs use any_fits as value_fits
+from Rattle.x509.crate.proofs.Times use none_of, some_of
+from Rattle.x509.specs use octets_fits
+from Rattle.x509.specs use
+    atv_content, critical_encoding, extension_content, octets_encoding, time_encoding, time_fits, validity_content
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A value that was written was appended, since it was short enough.
+pub appended : {A E : Type 0} (r : Result A E) (old new bytes : List ℕ) →
+    ((it : A) → r ≡ Ok it → (new ≡ old ++ bytes) × (length bytes < 2 ^ 32)) →
+    ((error : E) → r ≡ Err error → (new ≡ old) × (2 ^ 32 ≤ length bytes)) → length bytes < 2 ^ 32 →
+    new ≡ old ++ bytes
+appended (Ok it) old new bytes ok _ _ = (ok it refl).0
+appended (Err error) old new bytes _ failed small = absurd (omega only (small, (failed error refl).1))
+
+-- Two values written one after the other
+pub two : {A E F : Type 0} (r : Result A E) (q : Result A F) (old middle new x y : List ℕ) →
+    ((it : A) → r ≡ Ok it → (middle ≡ old ++ x) × (length x < 2 ^ 32)) →
+    ((error : E) → r ≡ Err error → (middle ≡ old) × (2 ^ 32 ≤ length x)) →
+    ((it : A) → q ≡ Ok it → (new ≡ middle ++ y) × (length y < 2 ^ 32)) →
+    ((error : F) → q ≡ Err error → (new ≡ middle) × (2 ^ 32 ≤ length y)) →
+    length (x ++ y) < 2 ^ 32 → new ≡ old ++ (x ++ y)
+two r q old middle new x y ok error ok2 error2 small =
+    let sizes = length-append x y in
+    let first = appended r old middle x ok error (omega only (small, sizes)) in
+    let second = appended q middle new y ok2 error2 (omega only (small, sizes)) in
+    second ∙ ap (λ o. o ++ y) first ∙ append_assoc old x y
+
+-- ---- AttributeTypeAndValue
+
+pub impl-EncodeValue-for-AttributeTypeAndValue-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-AttributeTypeAndValue-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-AttributeTypeAndValue-a-encode_value-returns known =
+    two known.encode.result known.encode-2.result known.args.out.old known.borrow-encode.new known.args.out.new
+      (oid_encoding known.args.self.now.oid) (any_encoding known.args.self.now.value)
+      known.encode.ensures.ok known.encode.ensures.error known.encode-2.ensures.ok known.encode-2.ensures.error
+      known.requires
+
+pub impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-value {𝓁} :
+    needs.impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-value-goal {𝓁}
+impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-value known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (atv_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-oid.ensures.only known.in_ok-oid.field-0 known.in_ok-oid.is it.oid
+      (any_encoding it.value) (fits.0.0) f0).1 in
+    (known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is).1 it.value [] fits.0.1
+      (f1 ∙ sym (append-nil (any_encoding it.value))))
+}
+
+pub impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-finish {𝓁} :
+    needs.impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (atv_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-oid.ensures.only known.in_ok-oid.field-0 known.in_ok-oid.is it.oid
+      (any_encoding it.value) (fits.0.0) f0).1 in
+    let f2 = (known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it.value [] fits.0.1
+      (f1 ∙ sym (append-nil (any_encoding it.value)))).1 in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is f2)
+}
+
+pub impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns {𝓁} :
+    needs.impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-AttributeTypeAndValue-a-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let oid = known.in_ok-oid.field-0 in
+    let value = known.in_ok-value.field-0 in
+    let a = known.decode-oid.ensures.found oid known.in_ok-oid.is in
+    let b = known.decode-value.ensures.found value known.in_ok-value.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let inside : s ≡ oid_encoding oid ++ any_encoding value =
+      sym f0 ∙ a.1 ∙ ap (λ r. oid_encoding oid ++ r) (b.1 ∙ ap (λ r. any_encoding value ++ r) done
+        ∙ append-nil (any_encoding value)) in
+    record {
+      found = λ it is.
+        let oid_is : it.oid ≡ oid = cc is in
+        let value_is : it.value ≡ value = cc is in
+        let whole : s ≡ atv_content it =
+          inside ∙ ap (λ o. oid_encoding o ++ any_encoding value) (sym oid_is)
+          ∙ ap (λ v. oid_encoding it.oid ++ any_encoding v) (sym value_is) in
+        ( ( ( subst oid_fits (sym oid_is) a.0 , subst value_fits (sym value_is) b.0 )
+            , subst (λ c. length (tlv Sequence c) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ c. tlv Sequence c ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (atv_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only s known.in_ok-sequence.is (atv_content other) rest (tt, fits.1)
+          same in
+        let o1 = known.decode-oid.ensures.only oid known.in_ok-oid.is other.oid (any_encoding other.value) fits.0.0
+          (f0 ∙ o.0) in
+        let o2 = known.decode-value.ensures.only value known.in_ok-value.is other.value [] fits.0.1
+          (o1.1 ∙ sym (append-nil (any_encoding other.value))) in
+        let oid_is : it.oid ≡ oid = cc is in
+        let value_is : it.value ≡ value = cc is in
+        (cc (oid_is, value_is, o1.0, o2.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+
+-- ---- Validity
+
+pub impl-EncodeValue-for-Validity-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-Validity-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-Validity-encode_value-returns known =
+    two known.encode.result known.encode-2.result known.args.out.old known.borrow-encode.new known.args.out.new
+      (time_encoding known.args.self.now.not_before) (time_encoding known.args.self.now.not_after)
+      known.encode.ensures.ok known.encode.ensures.error known.encode-2.ensures.ok known.encode-2.ensures.error
+      known.requires
+
+pub impl-Decode-a-for-Validity-decode-returns-in_err-not_after {𝓁} :
+    needs.impl-Decode-a-for-Validity-decode-returns-in_err-not_after-goal {𝓁}
+impl-Decode-a-for-Validity-decode-returns-in_err-not_after known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (validity_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-not_before.ensures.only known.in_ok-not_before.field-0 known.in_ok-not_before.is it.not_before
+      (time_encoding it.not_after) (fits.0.0) f0).1 in
+    (known.decode-not_after.ensures.missing known.in_err-not_after.field-0 known.in_err-not_after.is).1 it.not_after [] fits.0.1
+      (f1 ∙ sym (append-nil (time_encoding it.not_after))))
+}
+
+pub impl-Decode-a-for-Validity-decode-returns-in_err-finish {𝓁} :
+    needs.impl-Decode-a-for-Validity-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-Validity-decode-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (validity_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-not_before.ensures.only known.in_ok-not_before.field-0 known.in_ok-not_before.is it.not_before
+      (time_encoding it.not_after) (fits.0.0) f0).1 in
+    let f2 = (known.decode-not_after.ensures.only known.in_ok-not_after.field-0 known.in_ok-not_after.is it.not_after [] fits.0.1
+      (f1 ∙ sym (append-nil (time_encoding it.not_after)))).1 in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is f2)
+}
+
+pub impl-Decode-a-for-Validity-decode-returns {𝓁} :
+    needs.impl-Decode-a-for-Validity-decode-returns-goal {𝓁}
+impl-Decode-a-for-Validity-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let before = known.in_ok-not_before.field-0 in
+    let after = known.in_ok-not_after.field-0 in
+    let a = known.decode-not_before.ensures.found before known.in_ok-not_before.is in
+    let b = known.decode-not_after.ensures.found after known.in_ok-not_after.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let inside : s ≡ time_encoding before ++ time_encoding after =
+      sym f0 ∙ a.1 ∙ ap (λ r. time_encoding before ++ r) (b.1 ∙ ap (λ r. time_encoding after ++ r) done
+        ∙ append-nil (time_encoding after)) in
+    record {
+      found = λ it is.
+        let before_is : it.not_before ≡ before = cc is in
+        let after_is : it.not_after ≡ after = cc is in
+        let whole : s ≡ validity_content it =
+          inside ∙ ap (λ o. time_encoding o ++ time_encoding after) (sym before_is)
+          ∙ ap (λ v. time_encoding it.not_before ++ time_encoding v) (sym after_is) in
+        ( ( ( subst time_fits (sym before_is) a.0 , subst time_fits (sym after_is) b.0 )
+            , subst (λ c. length (tlv Sequence c) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ c. tlv Sequence c ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (validity_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only s known.in_ok-sequence.is (validity_content other) rest (tt, fits.1)
+          same in
+        let o1 = known.decode-not_before.ensures.only before known.in_ok-not_before.is other.not_before (time_encoding other.not_after) fits.0.0
+          (f0 ∙ o.0) in
+        let o2 = known.decode-not_after.ensures.only after known.in_ok-not_after.is other.not_after [] fits.0.1
+          (o1.1 ∙ sym (append-nil (time_encoding other.not_after))) in
+        let before_is : it.not_before ≡ before = cc is in
+        let after_is : it.not_after ≡ after = cc is in
+        (cc (before_is, after_is, o1.0, o2.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+
+-- ---- Extension
+
+pub critical_true : critical_encoding true ≡ [ 1, 1, 255 ]
+critical_true = sym (append-nil _) ∙ tlv_parts Boolean (boolean true) []
+
+pub write_critical-returns {𝓁} : needs.write_critical-returns-goal {𝓁}
+write_critical-returns known = elim known.if-critical.branch [
+  inl way ↦
+    let pushed : known.args.out.new ≡ known.args.out.old ++ [ 1, 1, 255 ] =
+      way.push-then-critical-2.ensures.value ∙ ap (λ o. o ++ [ 255 ]) way.push-then-critical.ensures.value
+      ∙ ap (λ o. (o ++ [ 1 ]) ++ [ 255 ]) way.push.ensures.value ∙ simp (append_assoc) refl in
+    subst (λ c. known.args.out.new ≡ known.args.out.old ++ critical_encoding c) (sym way.if-critical.is)
+      (pushed ∙ ap (λ e. known.args.out.old ++ e) (sym critical_true))
+  | inr way ↦
+    subst (λ c. known.args.out.new ≡ known.args.out.old ++ critical_encoding c) (sym way.if-critical.is)
+      (way.end-out ∙ sym (append-nil known.args.out.old))
+]
+
+abbrev BE : Bool → List ℕ
+BE = fixed_encoding Boolean boolean
+
+abbrev BF : Bool → Type 0
+BF = Fixed_fits Boolean boolean any_fits
+
+pub bool_fits : BF true
+bool_fits = (tt, let size : tlv Boolean (boolean true) ≡ [ 1, 1, 255 ] = sym (append-nil _) ∙ tlv_parts Boolean (boolean true) [] in
+    let bytes : List ℕ = [ 1, 1, 255 ] in
+    let three : length bytes < 2 ^ 32 = omega in
+    subst (λ x. length x < 2 ^ 32) (sym size) three)
+
+pub tags_apart : (xs ys : List ℕ) → identifier Boolean ++ xs ≡ identifier OctetString ++ ys → ⊥
+tags_apart xs ys same =
+    let tags = (identifier_unique Boolean OctetString xs ys omega omega same).0 in
+    cc tags
+
+-- An OCTET STRING doesn't start with the BOOLEAN tag.
+pub not_octets : (r d v : List ℕ) → r ≡ identifier Boolean ++ d → r ≡ octets_encoding v → ⊥
+not_octets r d v start same =
+    tags_apart d _ (sym start ∙ same ∙ sym (append-nil _) ∙ tlv_parts OctetString v [])
+
+-- When `critical` is there and TRUE
+pub present_only : (r1 r2 d : List ℕ) → r1 ≡ identifier Boolean ++ d → Only BE BF r1 true r2 →
+    (c : Bool) (v : List ℕ) → r1 ≡ critical_encoding c ++ octets_encoding v → (true ≡ c) × (r2 ≡ octets_encoding v)
+present_only r1 r2 d start only true v same = only true (octets_encoding v) bool_fits same
+present_only r1 r2 d start only false v same = absurd (not_octets r1 d v start same)
+
+-- When it isn't there
+pub absent_only : (r1 : List ℕ) → ((x : List ℕ) → r1 ≡ identifier Boolean ++ x → ⊥) →
+    (c : Bool) (v : List ℕ) → r1 ≡ critical_encoding c ++ octets_encoding v → (false ≡ c) × (r1 ≡ octets_encoding v)
+absent_only r1 apart false v same = (refl, same)
+absent_only r1 apart true v same = absurd (apart _ (same ∙ tlv_parts Boolean (boolean true) (octets_encoding v)))
+
+-- When it starts with the tag but isn't TRUE: no value fits, or it is FALSE
+pub refused_critical : (r1 d : List ℕ) → r1 ≡ identifier Boolean ++ d → ((v : List ℕ) → r1 ≡ BE true ++ octets_encoding v → ⊥) →
+    (c : Bool) (v : List ℕ) → r1 ≡ critical_encoding c ++ octets_encoding v → ⊥
+refused_critical r1 d start nope true v same = nope v same
+refused_critical r1 d start nope false v same = not_octets r1 d v start same
+
+abbrev pub Critical : List ℕ → List ℕ → Bool → Type 0
+Critical r1 fields critical =
+    ((critical ≡ true) × ((d : List ℕ) × (r1 ≡ identifier Boolean ++ d)) × (r1 ≡ BE true ++ fields) × Only BE BF r1 true fields)
+    ⊎ ((critical ≡ false) × (fields ≡ r1) × ((x : List ℕ) → r1 ≡ identifier Boolean ++ x → ⊥))
+
+pub critical_only : (r1 fields : List ℕ) (critical : Bool) → Critical r1 fields critical →
+    (c : Bool) (v : List ℕ) → r1 ≡ critical_encoding c ++ octets_encoding v → (critical ≡ c) × (fields ≡ octets_encoding v)
+critical_only r1 fields critical (inl a) c v same =
+    let p = present_only r1 fields a.1.0 a.1.1 a.3 c v same in (a.0 ∙ p.0, p.1)
+critical_only r1 fields critical (inr b) c v same = let p = absent_only r1 b.2 c v same in (b.0 ∙ p.0, b.1 ∙ p.1)
+
+pub critical_reads : (r1 fields : List ℕ) (critical : Bool) → Critical r1 fields critical →
+    r1 ≡ critical_encoding critical ++ fields
+critical_reads r1 fields critical (inl a) = subst (λ x. r1 ≡ critical_encoding x ++ fields) (sym a.0) a.2
+critical_reads r1 fields critical (inr b) = subst (λ x. r1 ≡ critical_encoding x ++ fields) (sym b.0) (sym b.1)
+
+pub impl-EncodeValue-for-Extension-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-Extension-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-Extension-a-encode_value-returns known =
+    let e = known.args.self.now in
+    let oid = oid_encoding e.extn_id in
+    let crit = critical_encoding e.critical in
+    let oct = octets_encoding e.extn_value in
+    let size1 = length-append oid (crit ++ oct) in
+    let size2 = length-append crit oct in
+    let e1 = appended known.encode.result known.args.out.old known.borrow-encode.new oid known.encode.ensures.ok
+      known.encode.ensures.error (omega only (known.requires, size1, size2)) in
+    let e3 = appended known.encode-2.result known.borrow-write_critical.new known.args.out.new oct
+      known.encode-2.ensures.ok known.encode-2.ensures.error (omega only (known.requires, size1, size2)) in
+    e3 ∙ ap (λ o. o ++ oct) (known.write_critical.ensures.value ∙ ap (λ o. o ++ crit) e1) ∙ simp (append_assoc) refl
+
+pub impl-Decode-a-for-Extension-a-decode-returns-in_err-value {𝓁} : needs.impl-Decode-a-for-Extension-a-decode-returns-in_err-value-goal {𝓁}
+impl-Decode-a-for-Extension-a-decode-returns-in_err-value known =
+    let n = some_of known.starts.result known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (extension_content other) rest (tt, fits.1) same in
+            let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+            let o1 = known.decode-extn_id.ensures.only known.in_ok-extn_id.field-0 known.in_ok-extn_id.is other.extn_id
+          (critical_encoding other.critical ++ octets_encoding other.extn_value) fits.0.0 f0 in
+        refused_critical known.borrow-decode-2.new _ start
+          (λ v e. (known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is).1 true
+            (octets_encoding v) bool_fits e)
+          other.critical other.extn_value o1.1)
+    }
+
+pub impl-Decode-a-for-Extension-a-decode-returns-then-not-value {𝓁} : needs.impl-Decode-a-for-Extension-a-decode-returns-then-not-value-goal {𝓁}
+impl-Decode-a-for-Extension-a-decode-returns-then-not-value known =
+    let n = some_of known.starts.result known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (extension_content other) rest (tt, fits.1) same in
+            let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+            let o1 = known.decode-extn_id.ensures.only known.in_ok-extn_id.field-0 known.in_ok-extn_id.is other.extn_id
+          (critical_encoding other.critical ++ octets_encoding other.extn_value) fits.0.0 f0 in
+        refused_critical known.borrow-decode-2.new _ start
+          (λ v e. let x = (known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is true
+            (octets_encoding v) bool_fits e).0 in cc (x, known.if-not-value.is))
+          other.critical other.extn_value o1.1)
+    }
+
+pub impl-Decode-a-for-Extension-a-decode-returns-in_err-extn_value {𝓁} : needs.impl-Decode-a-for-Extension-a-decode-returns-in_err-extn_value-goal {𝓁}
+impl-Decode-a-for-Extension-a-decode-returns-in_err-extn_value known =
+    let r1 = known.borrow-decode-2.new in
+    let cases : Critical r1 known.if-is_some.fields known.if-is_some.critical = elim known.if-is_some.branch [
+      inl way ↦
+        let n = some_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+        let val = way.in_ok-value.field-0 in
+        let after = way.borrow-decode-then-is_some.new in
+        let rd = way.decode-value.ensures.found val way.in_ok-value.is in
+        let on = way.decode-value.ensures.only val way.in_ok-value.is in
+        let t : val ≡ true = way.if-not-value.is in
+        inl ( way.critical-is, (_, start)
+            , subst (λ x. r1 ≡ BE x ++ after) t rd.1 ∙ ap (λ y. BE true ++ y) (sym way.fields-is)
+            , subst (λ y. Only BE BF r1 true y) (sym way.fields-is) (subst (λ x. Only BE BF r1 x after) t on) )
+      | inr way ↦
+        let none = none_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        inr (way.critical-is, way.fields-is, λ x same. known.starts.ensures.missing none x (known.remaining.ensures.value ∙ same))
+    ] in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (extension_content other) rest (tt, fits.1) same in
+            let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+            let o1 = known.decode-extn_id.ensures.only known.in_ok-extn_id.field-0 known.in_ok-extn_id.is other.extn_id
+          (critical_encoding other.critical ++ octets_encoding other.extn_value) fits.0.0 f0 in
+        let o2 = critical_only r1 known.if-is_some.fields known.if-is_some.critical cases other.critical
+          other.extn_value o1.1 in
+        (known.decode-extn_value.ensures.missing known.in_err-extn_value.field-0 known.in_err-extn_value.is).1
+          other.extn_value [] fits.0.1 (o2.1 ∙ sym (append-nil _)))
+    }
+
+pub impl-Decode-a-for-Extension-a-decode-returns-in_err-finish {𝓁} : needs.impl-Decode-a-for-Extension-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-Extension-a-decode-returns-in_err-finish known =
+    let r1 = known.borrow-decode-2.new in
+    let cases : Critical r1 known.if-is_some.fields known.if-is_some.critical = elim known.if-is_some.branch [
+      inl way ↦
+        let n = some_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+        let val = way.in_ok-value.field-0 in
+        let after = way.borrow-decode-then-is_some.new in
+        let rd = way.decode-value.ensures.found val way.in_ok-value.is in
+        let on = way.decode-value.ensures.only val way.in_ok-value.is in
+        let t : val ≡ true = way.if-not-value.is in
+        inl ( way.critical-is, (_, start)
+            , subst (λ x. r1 ≡ BE x ++ after) t rd.1 ∙ ap (λ y. BE true ++ y) (sym way.fields-is)
+            , subst (λ y. Only BE BF r1 true y) (sym way.fields-is) (subst (λ x. Only BE BF r1 x after) t on) )
+      | inr way ↦
+        let none = none_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        inr (way.critical-is, way.fields-is, λ x same. known.starts.ensures.missing none x (known.remaining.ensures.value ∙ same))
+    ] in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (extension_content other) rest (tt, fits.1) same in
+            let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+            let o1 = known.decode-extn_id.ensures.only known.in_ok-extn_id.field-0 known.in_ok-extn_id.is other.extn_id
+          (critical_encoding other.critical ++ octets_encoding other.extn_value) fits.0.0 f0 in
+        let o2 = critical_only r1 known.if-is_some.fields known.if-is_some.critical cases other.critical
+          other.extn_value o1.1 in
+        let o3 = known.decode-extn_value.ensures.only known.in_ok-extn_value.field-0 known.in_ok-extn_value.is
+          other.extn_value [] fits.0.1 (o2.1 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is o3.1)
+    }
+
+pub impl-Decode-a-for-Extension-a-decode-returns {𝓁} : needs.impl-Decode-a-for-Extension-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-Extension-a-decode-returns known =
+    let r1 = known.borrow-decode-2.new in
+    let cases : Critical r1 known.if-is_some.fields known.if-is_some.critical = elim known.if-is_some.branch [
+      inl way ↦
+        let n = some_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0 in
+        let val = way.in_ok-value.field-0 in
+        let after = way.borrow-decode-then-is_some.new in
+        let rd = way.decode-value.ensures.found val way.in_ok-value.is in
+        let on = way.decode-value.ensures.only val way.in_ok-value.is in
+        let t : val ≡ true = way.if-not-value.is in
+        inl ( way.critical-is, (_, start)
+            , subst (λ x. r1 ≡ BE x ++ after) t rd.1 ∙ ap (λ y. BE true ++ y) (sym way.fields-is)
+            , subst (λ y. Only BE BF r1 true y) (sym way.fields-is) (subst (λ x. Only BE BF r1 x after) t on) )
+      | inr way ↦
+        let none = none_of known.starts.result known.is_some.result known.is_some.ensures.value way.if-is_some.is in
+        inr (way.critical-is, way.fields-is, λ x same. known.starts.ensures.missing none x (known.remaining.ensures.value ∙ same))
+    ] in
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let id = known.in_ok-extn_id.field-0 in
+    let critical = known.if-is_some.critical in
+    let value = known.in_ok-extn_value.field-0 in
+    let a = known.decode-extn_id.ensures.found id known.in_ok-extn_id.is in
+    let c = known.decode-extn_value.ensures.found value known.in_ok-extn_value.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let middle = critical_reads r1 known.if-is_some.fields critical cases in
+    let inside : s ≡ oid_encoding id ++ (critical_encoding critical ++ octets_encoding value) =
+      sym f0 ∙ a.1 ∙ ap (λ r. oid_encoding id ++ r) (middle ∙ ap (λ r. critical_encoding critical ++ r)
+        (c.1 ∙ ap (λ r. octets_encoding value ++ r) done ∙ append-nil (octets_encoding value))) in
+    record {
+      found = λ it is.
+        let id_is : it.extn_id ≡ id = cc is in
+        let critical_is : it.critical ≡ critical = cc is in
+        let value_is : it.extn_value ≡ value = cc is in
+        let whole : s ≡ extension_content it =
+          inside ∙ ap (λ o. oid_encoding o ++ (critical_encoding critical ++ octets_encoding value)) (sym id_is)
+          ∙ ap (λ x. oid_encoding it.extn_id ++ (critical_encoding x ++ octets_encoding value)) (sym critical_is)
+          ∙ ap (λ v. oid_encoding it.extn_id ++ (critical_encoding it.critical ++ octets_encoding v)) (sym value_is) in
+        ( ( ( subst oid_fits (sym id_is) a.0 , subst octets_fits (sym value_is) c.0 )
+            , subst (λ x. length (tlv Sequence x) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ x. tlv Sequence x ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (extension_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (extension_content other) rest (tt, fits.1) same in
+            let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+            let o1 = known.decode-extn_id.ensures.only known.in_ok-extn_id.field-0 known.in_ok-extn_id.is other.extn_id
+          (critical_encoding other.critical ++ octets_encoding other.extn_value) fits.0.0 f0 in
+        let o2 = critical_only r1 known.if-is_some.fields critical cases other.critical other.extn_value o1.1 in
+        let o3 = known.decode-extn_value.ensures.only value known.in_ok-extn_value.is other.extn_value [] fits.0.1
+          (o2.1 ∙ sym (append-nil _)) in
+        let id_is : it.extn_id ≡ id = cc is in
+        let critical_is : it.critical ≡ critical = cc is in
+        let value_is : it.extn_value ≡ value = cc is in
+        (cc (id_is, critical_is, value_is, o1.0, o2.0, o3.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }

@@ -1,0 +1,93 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What it means to write a value, and to read one from the front of some bytes. `encoding` gives the bytes of a value,
+-- and `fits` says which values the type has. Clauses see a `u8` as a number, so there it is `n < 256`.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.List use get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+from Rattle.der.types use ContextSpecific, Tag
+from std.Bool use Bool, true
+from Rattle.der.specs.Encoding use constructed, tlv
+
+-- The encodings of the items, one after the other
+abbrev pub all_of : {A : Type 0} (encoding : A → List ℕ) → List A → List ℕ
+all_of encoding [] = []
+all_of encoding (item ∷ items) = encoding item ++ all_of encoding items
+
+-- ---- Which values a type has
+
+abbrev pub Each : {A : Type 0} (fits : A → Type 0) → List A → Type 0
+Each fits items = (index : ℕ) (it : _) → get_elem? items index ≡ Some it → fits it
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes = Each (λ byte. byte < 2 ^ 8)
+
+-- An `Option` has the property if its value has it.
+abbrev pub Maybe : {A : Type 0} (holds : A → Type 0) → Option A → Type 0
+Maybe holds None = ⊤
+Maybe holds (Some it) = holds it
+
+-- What can be read from a reader and written: a value whose encoding is shorter than 2^32 bytes, since DER lengths are
+-- of 32 bits
+abbrev pub Small : List ℕ → Type 0
+Small bytes = length bytes < 2 ^ 32
+
+-- ---- Reading `it` from the front of `before`, which leaves `after`
+
+-- An accepted input begins with the encoding of the result.
+abbrev pub Reads : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Reads encoding fits before it after = fits it × (before ≡ encoding it ++ after)
+
+-- No other value has an encoding with which it begins.
+abbrev pub Only : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Only encoding fits before it after =
+    (other : _) (rest : List ℕ) → fits other → before ≡ encoding other ++ rest → (it ≡ other) × (after ≡ rest)
+
+-- It doesn't begin with the encoding of any value.
+abbrev pub None_fits : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) → Type 0
+None_fits encoding fits before = (it : _) (rest : List ℕ) → fits it → before ≢ encoding it ++ rest
+
+-- ---- While a sequence is read: `values` came from the front of `items`, and `left` is what follows.
+
+-- Every way to read all of `items` begins with `values`, and goes on with items that `left` holds.
+abbrev pub Forced : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) (values : List A)
+    (left : List ℕ) → Type 0
+Forced encoding fits items values left =
+    (others : _) → Each fits others → items ≡ all_of encoding others →
+    (more : List _) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+
+-- ---- Types with one tag
+
+-- The encoding of a value of a type with one tag: the tag, the length of the content and the content
+abbrev pub fixed_encoding : {A : Type 0} (tag : Tag) (content : A → List ℕ) → A → List ℕ
+fixed_encoding tag content it = tlv tag (content it)
+
+-- A value of such a type, which can be written
+abbrev pub Fixed_fits : {A : Type 0} (tag : Tag) (content : A → List ℕ) (fits : A → Type 0) → A → Type 0
+Fixed_fits tag content fits it = fits it × (length (tlv tag (content it)) < 2 ^ 32)
+
+-- ---- OPTIONAL, and CONTEXT-SPECIFIC tags
+
+-- The tag `[number]`
+abbrev pub context_tag : (constructed : Bool) (number : ℕ) → Tag
+context_tag constructed number = ContextSpecific constructed (record { field-0 = number })
+
+-- An absent value has no bytes.
+abbrev pub optional_encoding : {A : Type 0} (encoding : A → List ℕ) → Option A → List ℕ
+optional_encoding encoding None = []
+optional_encoding encoding (Some it) = encoding it
+
+-- `[number] EXPLICIT`: the whole encoding of the value is the content.
+abbrev pub explicit_encoding : {A : Type 0} (number : ℕ) (encoding : A → List ℕ) → A → List ℕ
+explicit_encoding number encoding it = tlv (context_tag true number) (encoding it)
+
+-- `[number] IMPLICIT`: the tag takes the place of the value's own.
+abbrev pub implicit_encoding : {A : Type 0} (number : ℕ) (tag : Tag) (content : A → List ℕ) → A → List ℕ
+implicit_encoding number tag content it = tlv (context_tag (constructed tag) number) (content it)

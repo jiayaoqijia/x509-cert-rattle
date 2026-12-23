@@ -1,0 +1,197 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading and writing an INTEGER from 0 on
+
+from RattleGenerated.Prelude use ThisTarget
+mod Integers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+use Rattle.der.crate.needs as needs
+from Rattle.der.specs use shortest, unsigned
+from Rattle.der.specs.Lemmas.Numbers use shortest_fits
+from Rattle.der.specs.Lemmas.Bytes use AreBytes, bytes-front, number_below
+from Rattle.der.specs.Lemmas.Integers use padded_back, plain_back, unsigned_view
+from RattleGenerated.Prelude use inl, inr
+from std.Logic use ◌⊎◌
+from native.List use drop, get_elem?, length, length-drop, length-take, take, take-append-drop, take_of_length-le
+from native.Nat use pow-le-pow_right
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use ◌≢◌
+
+bytes-take : (n : ℕ) (xs : List ℕ) → AreBytes xs → AreBytes (take n xs)
+bytes-take n xs each = bytes-front (take n xs) (drop n xs) (subst AreBytes (sym (take-append-drop n xs)) each)
+
+-- A number with less than 16 digits has room for another in a `u128`.
+wide_room : (xs : List ℕ) (byte : ℕ) → AreBytes xs → length xs < 16 → byte < 256 → of_big_endian xs * 256 + byte < 2 ^ 128
+wide_room xs byte each few small =
+    omega only (number_below xs each, small, pow-le-pow_right {n = 256} (omega only) {i = length xs} {j = 15} (omega only (few)))
+
+pub integer-of_digits-overflow_add-number {𝓁} : needs.integer-of_digits-overflow_add-number-goal {𝓁}
+integer-of_digits-overflow_add-number known =
+    let before = take known.loop-i.i known.args.digits.now in
+    let few : length before < 16 =
+      omega only (length-take known.loop-i.i known.args.digits.now, known.loop-i-test.is, known.len.ensures.value, known.requires) in
+    omega only (wide_room before known.element-digits.value (bytes-take known.loop-i.i known.args.digits.now known.ranges.digits-items)
+        few known.ranges-digits.value, known.loop-i.invariant.0)
+
+pub integer-of_digits-overflow_mul-number {𝓁} : needs.integer-of_digits-overflow_mul-number-goal {𝓁}
+integer-of_digits-overflow_mul-number known =
+    let before = take known.loop-i.i known.args.digits.now in
+    let few : length before < 16 =
+      omega only (length-take known.loop-i.i known.args.digits.now, known.loop-i-test.is, known.len.ensures.value, known.requires) in
+    omega only (wide_room before 0 (bytes-take known.loop-i.i known.args.digits.now known.ranges.digits-items) few (omega only),
+      known.loop-i.invariant.0)
+
+pub integer-of_digits-returns {𝓁} : needs.integer-of_digits-returns-goal {𝓁}
+integer-of_digits-returns known =
+    known.loop-i.invariant.0
+    ∙ ap of_big_endian (take_of_length-le known.args.digits.now {i = known.loop-i.i}
+        (omega only (known.loop-i-test.is, known.len.ensures.value)))
+
+-- Bytes of which two are known
+pub two_first : (first second : ℕ) (input : List ℕ) → get_elem? input 0 ≡ some first → get_elem? input 1 ≡ some second →
+    input ≡ first ∷ second ∷ drop 2 input
+two_first first second [] one _ = absurd (none-ne-some first one)
+two_first first second (x ∷ []) _ two = absurd (none-ne-some second two)
+two_first first second (x ∷ y ∷ rest) one two =
+    ap₂ (λ a b. a ∷ b ∷ rest) (some-injective x first one) (some-injective y second two)
+
+-- No content of a number begins with 0 and then a byte below 0x80.
+pub not_padded : (n second : ℕ) (rest : List ℕ) → n < 2 ^ 256 → second < 0x80 → unsigned n ≢ 0 ∷ second ∷ rest
+not_padded n second rest small low same =
+    elim (unsigned_view n small) [
+        inl zero_case ↦ absurd (cc (zero_case.1, same))
+      | inr more ↦ elim more [
+          inl padded ↦
+            let equal : padded.0 ≡ second = cc (padded.5, same) in
+            absurd (omega only (equal, padded.4, low))
+        | inr plain ↦
+            let equal : plain.0 ≡ 0 = cc (plain.6, same) in
+            absurd (omega only (equal, plain.4))
+        ]
+    ]
+
+pub integer-read_unsigned-returns-then-content-lt128-clause-missing {𝓁} :
+    needs.integer-read_unsigned-returns-then-content-lt128-clause-missing-goal {𝓁}
+integer-read_unsigned-returns-then-content-lt128-clause-missing known _ n small same =
+    let shape = two_first known.element-content.value known.element-content-2.value known.args.content.now
+      known.element-content.is known.element-content-2.is in
+    let fits : n < 2 ^ 256 =
+      omega only (small, pow-le-pow_right {n = 256} (omega only) {i = known.args.most} {j = 16} known.requires.1) in
+    not_padded n known.element-content-2.value (drop 2 known.args.content.now) fits known.if-content-lt128.is
+      (sym same ∙ shape ∙ ap (λ a. a ∷ known.element-content-2.value ∷ drop 2 known.args.content.now) known.if-content-eq0.is)
+
+empty_of : (xs : List ℕ) → length xs ≡ 0 → xs ≡ []
+empty_of [] _ = refl
+empty_of (_ ∷ _) count = absurd (omega only (count))
+
+one_front : (first : ℕ) (input : List ℕ) → get_elem? input 0 ≡ some first → input ≡ first ∷ drop 1 input
+one_front first [] one = absurd (none-ne-some first one)
+one_front first (x ∷ rest) one = ap (λ a. a ∷ rest) (some-injective x first one)
+
+first_of : (input : List ℕ) (a b : ℕ) (rest : List ℕ) → get_elem? input 0 ≡ some a → input ≡ b ∷ rest → a ≡ b
+first_of input a b rest found same = some-injective a b (sym found ∙ ap (λ l. get_elem? l 0) same)
+
+pub integer-read_unsigned-returns-clause-found {𝓁} : needs.integer-read_unsigned-returns-clause-found-goal {𝓁}
+integer-read_unsigned-returns-clause-found known n is =
+    let content = known.args.content.now in
+    let digits = known.after-if-len-gt1.digits.now in
+    let most = known.args.most in
+    let n_is : known.of_digits.result ≡ n = cc (is) in
+    let value : n ≡ of_big_endian digits = sym n_is ∙ known.of_digits.ensures.value in
+    let bytes : AreBytes digits = known.ranges-after-if-len-gt1.digits-items in
+    let few : length digits ≤ most = omega only (known.if-len-most.is, known.len-3.ensures.value) in
+    let below : n < 256 ^ most =
+      omega only (value, number_below digits bytes, pow-le-pow_right {n = 256} (omega only) {i = length digits} {j = most} few) in
+    let c0 = known.element-content.value in
+    let shape : content ≡ unsigned (of_big_endian digits) =
+      elim known.after-if-len-gt1.branch [
+          inl way ↦
+            let c1 = way.element-content-2.value in
+            let two = two_first c0 c1 content known.element-content.is way.element-content-2.is in
+            let rest = drop 2 content in
+            let digits_is : digits ≡ c1 ∷ rest =
+              ap (λ d. d.now) way.digits-is ∙ way.index-digits.ensures.value ∙ ap (drop 1) two in
+            let each : AreBytes (c1 ∷ rest) = subst AreBytes digits_is bytes in
+            two ∙ ap (λ a. a ∷ c1 ∷ rest) way.if-content-eq0.is
+            ∙ sym (padded_back c1 rest each way.if-content-lt128.is
+                (omega only (ap length digits_is, few, known.requires.1)))
+            ∙ ap (λ d. unsigned (of_big_endian d)) (sym digits_is)
+        | inr way ↦
+            let digits_is : digits ≡ content = ap (λ d. d.now) way.digits-is in
+            let front = one_front c0 content known.element-content.is in
+            let rest = drop 1 content in
+            let each : AreBytes (c0 ∷ rest) = subst AreBytes (digits_is ∙ front) bytes in
+            let count : length (c0 ∷ rest) ≡ length content = ap length (sym front) in
+            let some_length : 0 < length content = omega only (known.if-len-eq0.is, known.len.ensures.value) in
+            let cases : (c0 ≡ 0) ⊎ (0 < c0) = omega only in
+            elim cases [
+                inl none ↦
+                  let one : length content ≡ 1 =
+                    elim way.not-then-len-gt1.branch [
+                        inl short ↦ omega only (short.if-len-gt1.is, known.len-2.ensures.value, some_length)
+                      | inr long ↦ absurd (long.if-content-eq0.is none)
+                    ] in
+                  let rest_empty : rest ≡ [] = empty_of rest (omega only (length-drop 1 content, one)) in
+                  front ∙ ap₂ (λ a r. a ∷ r) none rest_empty
+                  ∙ ap (λ d. unsigned (of_big_endian d)) (sym (front ∙ ap₂ (λ a r. a ∷ r) none rest_empty) ∙ sym digits_is)
+              | inr positive ↦
+                  front
+                  ∙ sym (plain_back c0 rest each positive known.if-content-ge128.is
+                      (omega only (count, digits_is, ap length digits_is, few, known.requires.1)))
+                  ∙ ap (λ d. unsigned (of_big_endian d)) (sym front ∙ sym digits_is)
+            ]
+      ] in
+    (shape ∙ ap unsigned (sym value) , below)
+
+pub integer-read_unsigned-returns-then-len-most-clause-missing {𝓁} :
+    needs.integer-read_unsigned-returns-then-len-most-clause-missing-goal {𝓁}
+integer-read_unsigned-returns-then-len-most-clause-missing known _ m small same =
+    let content = known.args.content.now in
+    let digits = known.after-if-len-gt1.digits.now in
+    let most = known.args.most in
+    let many : most < length digits = omega only (known.if-len-most.is, known.len-3.ensures.value) in
+    let fits : m < 2 ^ 256 =
+      omega only (small, pow-le-pow_right {n = 256} (omega only) {i = most} {j = 16} known.requires.1) in
+    let short : length (shortest m) ≤ most = shortest_fits most m (omega only (known.requires.1)) small in
+    let c0 = known.element-content.value in
+    elim known.after-if-len-gt1.branch [
+        inl way ↦
+          let c1 = way.element-content-2.value in
+          let two = two_first c0 c1 content known.element-content.is way.element-content-2.is in
+          let digits_is : digits ≡ c1 ∷ drop 2 content =
+            ap (λ d. d.now) way.digits-is ∙ way.index-digits.ensures.value ∙ ap (drop 1) two in
+          let long : 1 < length content = omega only (way.if-len-gt1.is, known.len-2.ensures.value) in
+          elim (unsigned_view m fits) [
+              inl zero_case ↦ absurd (omega only (long, ap length (same ∙ zero_case.1)))
+            | inr more ↦ elim more [
+                inl padded ↦
+                  let tails : c1 ∷ drop 2 content ≡ padded.0 ∷ padded.1 =
+                    cc (sym two ∙ same ∙ padded.5) in
+                  absurd (omega only (many, short, ap length (digits_is ∙ tails ∙ sym padded.3)))
+              | inr plain ↦
+                  let zero_first : c0 ≡ plain.0 = first_of content c0 plain.0 plain.1 known.element-content.is (same ∙ plain.6) in
+                  absurd (omega only (zero_first, way.if-content-eq0.is, plain.4))
+              ]
+          ]
+      | inr way ↦
+          let digits_is : digits ≡ content = ap (λ d. d.now) way.digits-is in
+          elim (unsigned_view m fits) [
+              inl zero_case ↦ absurd (omega only (many, known.requires.0, ap length (digits_is ∙ same ∙ zero_case.1)))
+            | inr more ↦ elim more [
+                inl padded ↦
+                  let zero_first : c0 ≡ 0 = first_of content c0 0 (padded.0 ∷ padded.1) known.element-content.is (same ∙ padded.5) in
+                  let long : 1 < length content = omega only (ap length (same ∙ padded.5)) in
+                  elim way.not-then-len-gt1.branch [
+                      inl one ↦ absurd (omega only (one.if-len-gt1.is, known.len-2.ensures.value, long))
+                    | inr other ↦ absurd (other.if-content-eq0.is zero_first)
+                  ]
+              | inr plain ↦ absurd (omega only (many, short, ap length (digits_is ∙ same ∙ plain.6 ∙ sym plain.3)))
+              ]
+          ]
+    ]

@@ -1,0 +1,165 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! BIT STRING: bytes, and how many bits of the last one aren't used. Those bits are 0.
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// Bits, borrowed as bytes: the first bit is the top bit of the first byte. A contract sees them as the count of
+/// unused bits and the list of bytes.
+#[derive(Clone, Copy, Drop)]
+pub struct BitStringRef<'a> {
+    unused: u8,
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for BitStringRef<'a> {
+    ghost Value = { ℕ × List ℕ };
+    ghost BitStringRef = { λ unused bytes. (unused , bytes.now) };
+}
+
+/// Whether these can be a BIT STRING
+#[inline]
+fn check(unused: u8, bytes: &[u8]) -> bool
+    ensures { result ≡ specs.bit_string_ok unused bytes.now }
+{
+    if bytes.len() == 0 {
+        return unused == 0;
+    }
+    unused <= 7 && bytes[bytes.len() - 1] as u32 % (1 << unused as u32) == 0
+}
+
+impl<'a> BitStringRef<'a> {
+    /// A BIT STRING of these bytes whose last `unused` bits aren't used. They have to be 0, and there are at most 7.
+    #[inline]
+    pub fn new(unused: u8, bytes: &'a [u8]) -> Result<BitStringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ (unused , bytes.now) }
+        ensures error {
+            (error : _) → result ≡ Err error → (specs.bit_string_ok unused bytes.now ≡ false) ⊎ (2 ^ 32 - 1 ≤ length bytes.now)
+        }
+    {
+        if bytes.len() >= u32::MAX as usize || !check(unused, bytes) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::BitString }));
+        }
+        Ok(BitStringRef { unused, bytes })
+    }
+
+    /// A BIT STRING of whole bytes
+    #[inline]
+    pub fn from_bytes(bytes: &'a [u8]) -> Result<BitStringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ (0 , bytes.now) }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 - 1 ≤ length bytes.now }
+    {
+        BitStringRef::new(0, bytes)
+    }
+
+    /// How many bits of the last byte aren't used
+    #[inline]
+    pub fn unused_bits(&self) -> u8
+        ensures { result ≡ self.now.0 }
+    {
+        self.unused
+    }
+
+    /// The bytes, with the unused bits
+    #[inline]
+    pub fn raw_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.1 }
+    {
+        self.bytes
+    }
+
+    /// The bytes, if all their bits are used
+    #[inline]
+    pub fn as_bytes(&self) -> Option<&'a [u8]>
+        ensures some { (it : _) → result ≡ Some it → (self.now.0 ≡ 0) × (it.now ≡ self.now.1) }
+        ensures none { result ≡ None → 0 < self.now.0 }
+    {
+        if self.unused == 0 { Some(self.bytes) } else { None }
+    }
+
+    /// How many bits there are
+    #[inline]
+    pub fn bit_len(&self) -> usize
+        ensures { 8 * length self.now.1 < 2 ^ 64 → result ≡ 8 * length self.now.1 - self.now.0 }
+    {
+        self.bytes.len().saturating_mul(8).saturating_sub(self.unused as usize)
+    }
+}
+
+impl<'a> EncodeValue for BitStringRef<'a> {
+    ghost content = { specs.bit_string_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        if self.bytes.len() >= u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Overflow));
+        }
+        Ok(Length::new(self.bytes.len() as u32 + 1))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.push(self.unused);
+        out.extend_from_slice(self.bytes);
+    }
+}
+
+impl<'a> FixedTag for BitStringRef<'a> {
+    ghost the_tag = { types.BitString };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::BitString
+    }
+}
+
+impl<'a> DecodeValue<'a> for BitStringRef<'a> {
+    ghost fits = { specs.bit_string_fits };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<BitStringRef<'a>> {
+        if content.len() == 0 {
+            return Err(Error::new(ErrorKind::Overflow));
+        }
+        let unused = content[0];
+        let bytes = &content[1..];
+        if !check(unused, bytes) {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::BitString }));
+        }
+        Ok(BitStringRef { unused, bytes })
+    }
+}
+
+impl<'a> crate::encode::Encode for BitStringRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.BitString specs.bit_string_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for BitStringRef<'a> {
+    ghost fits = { specs.Fixed_fits types.BitString specs.bit_string_content specs.bit_string_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.BitString (specs.bit_string_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<BitStringRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}

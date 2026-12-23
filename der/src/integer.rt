@@ -1,0 +1,677 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! INTEGER of any length, as its bytes
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+
+/// Whether the bytes are an INTEGER in its one shortest form
+pub(crate) fn minimal(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.minimal bytes.now }
+{
+    if bytes.len() == 0 {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    !((bytes[0] == 0 && bytes[1] < 0x80) || (bytes[0] == 0xFF && bytes[1] >= 0x80))
+}
+
+/// Whether the bytes are an INTEGER from 0 on in its one shortest form
+pub(crate) fn unsigned(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_unsigned bytes.now }
+{
+    minimal(bytes) && bytes[0] < 0x80
+}
+
+/// Writes a number from 0 on.
+pub(crate) fn put_unsigned(out: &mut Vec<u8>, number: u128)
+    ensures { out.new ≡ out.old ++ specs.unsigned number }
+{
+    if number == 0 {
+        out.push(0);
+        return;
+    }
+    let zeros = number.leading_zeros() as usize / 8;
+    let bytes = number.to_be_bytes();
+    if bytes[zeros] >= 0x80 {
+        out.push(0);
+    }
+    out.extend_from_slice(&bytes[zeros..]);
+}
+
+/// How many bytes a number from 0 on takes
+pub(crate) fn unsigned_len(number: u128) -> usize
+    ensures { result ≡ length (specs.unsigned number) }
+{
+    if number == 0 {
+        return 1;
+    }
+    let zeros = number.leading_zeros() as usize / 8;
+    let bytes = number.to_be_bytes();
+    if bytes[zeros] >= 0x80 { 17 - zeros } else { 16 - zeros }
+}
+
+/// The number with these bytes, the highest first
+fn of_digits(digits: &[u8]) -> u128
+    requires { length digits.now ≤ 16 }
+    ensures { result ≡ of_big_endian digits.now }
+{
+    let mut number: u128 = 0;
+    let mut i = 0;
+    while i < digits.len() {
+        number = number * 256 + digits[i] as u128;
+        i += 1;
+    }
+    number
+}
+
+/// Reads a number from 0 on of at most `most` bytes from the content of an INTEGER.
+pub(crate) fn read_unsigned(content: &[u8], most: usize) -> Option<u128>
+    requires { (1 ≤ most) × (most ≤ 16) }
+    ensures found { (n : _) → result ≡ Some n → (content.now ≡ specs.unsigned n) × (n < 256 ^ most) }
+    ensures missing { result ≡ None → (n : ℕ) → n < 256 ^ most → content.now ≢ specs.unsigned n }
+{
+    if content.len() == 0 || content[0] >= 0x80 {
+        return None;
+    }
+    let digits = if content.len() > 1 && content[0] == 0 {
+        if content[1] < 0x80 {
+            return None;
+        }
+        &content[1..]
+    } else {
+        content
+    };
+    if digits.len() > most {
+        return None;
+    }
+    Some(of_digits(digits))
+}
+
+/// Why the content isn't a number of at most `most` bytes, as the crate says it. Only tested.
+pub(crate) fn unsigned_number_error(content: &[u8], most: usize) -> Error {
+    if content.len() == 0 {
+        return Error::new(ErrorKind::Length { tag: Tag::Integer });
+    }
+    if content.len() - 1 > most {
+        return Error::new(ErrorKind::Noncanonical { tag: Tag::Integer });
+    }
+    if content[0] >= 0x80 {
+        return Error::new(ErrorKind::Value { tag: Tag::Integer });
+    }
+    if content.len() > 1 && content[0] == 0 && content[1] < 0x80 {
+        return Error::new(ErrorKind::Noncanonical { tag: Tag::Integer });
+    }
+    Error::new(ErrorKind::Length { tag: Tag::Integer })
+}
+
+/// Why the bytes aren't an INTEGER from 0 on, as the crate says it. Only tested.
+pub(crate) fn unsigned_error(bytes: &[u8]) -> Error {
+    if bytes.len() > 0 && bytes[0] >= 0x80 {
+        return Error::new(ErrorKind::Value { tag: Tag::Integer });
+    }
+    Error::new(ErrorKind::Noncanonical { tag: Tag::Integer })
+}
+
+/// An INTEGER of any length and sign, as its bytes in two's complement, the highest first. A contract sees the bytes of its content.
+#[derive(Clone, Copy, Drop)]
+pub struct IntRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for IntRef<'a> {
+    ghost Value = { List ℕ };
+    ghost IntRef = { λ bytes. bytes.now };
+}
+
+impl<'a> IntRef<'a> {
+    /// These bytes as the content, if they are valid and there are less than 2 ^ 32 of them
+    pub fn new(bytes: &'a [u8]) -> Result<IntRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × (specs.minimal bytes.now ≡ true) × (length bytes.now < 2 ^ 32) }
+        ensures error {
+            (error : _) → result ≡ Err error → ¬ ((specs.minimal bytes.now ≡ true) × (length bytes.now < 2 ^ 32))
+        }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Integer }));
+        }
+        let content = bytes;
+        if !minimal(content) {
+            return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Integer }));
+        }
+        Ok(IntRef { bytes })
+    }
+
+    #[inline]
+    fn make(bytes: &'a [u8]) -> IntRef<'a>
+        ensures { result ≡ bytes.now }
+    {
+        IntRef { bytes }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes the content has
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether the content is empty
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+}
+
+impl<'a> EncodeValue for IntRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl<'a> FixedTag for IntRef<'a> {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for IntRef<'a> {
+    ghost fits = { λ it. specs.minimal it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<IntRef<'a>> {
+        if !minimal(content) {
+            return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Integer }));
+        }
+        Ok(IntRef::make(content))
+    }
+}
+
+impl<'a> crate::encode::Encode for IntRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for IntRef<'a> {
+    ghost fits = { specs.Fixed_fits types.Integer specs.bytes_content (λ it. specs.minimal it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<IntRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+/// An INTEGER from 0 on, of any length. A contract sees the bytes of its content.
+#[derive(Clone, Copy, Drop)]
+pub struct UintRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for UintRef<'a> {
+    ghost Value = { List ℕ };
+    ghost UintRef = { λ bytes. bytes.now };
+}
+
+impl<'a> UintRef<'a> {
+    /// These bytes as the content, if they are valid and there are less than 2 ^ 32 of them
+    pub fn new(bytes: &'a [u8]) -> Result<UintRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × (specs.is_unsigned bytes.now ≡ true) × (length bytes.now < 2 ^ 32) }
+        ensures error {
+            (error : _) → result ≡ Err error → ¬ ((specs.is_unsigned bytes.now ≡ true) × (length bytes.now < 2 ^ 32))
+        }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Integer }));
+        }
+        let content = bytes;
+        if !unsigned(content) {
+            return Err(unsigned_error(content));
+        }
+        Ok(UintRef { bytes })
+    }
+
+    #[inline]
+    fn make(bytes: &'a [u8]) -> UintRef<'a>
+        ensures { result ≡ bytes.now }
+    {
+        UintRef { bytes }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes the content has
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether the content is empty
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+
+    /// The number's bytes without the 0 in front that the encoding needs when the first is from 0x80 on. 0 is one 0.
+    pub fn as_number_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ specs.strip_zero self.now }
+    {
+        if self.bytes.len() > 1 && self.bytes[0] == 0 {
+            return &self.bytes[1..];
+        }
+        self.bytes
+    }
+}
+
+impl<'a> EncodeValue for UintRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl<'a> FixedTag for UintRef<'a> {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for UintRef<'a> {
+    ghost fits = { λ it. specs.is_unsigned it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<UintRef<'a>> {
+        if !unsigned(content) {
+            return Err(unsigned_error(content));
+        }
+        Ok(UintRef::make(content))
+    }
+}
+
+impl<'a> crate::encode::Encode for UintRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for UintRef<'a> {
+    ghost fits = { specs.Fixed_fits types.Integer specs.bytes_content (λ it. specs.is_unsigned it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<UintRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for u8 {
+    ghost content = { specs.unsigned };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(unsigned_len(*self as u128) as u32))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        put_unsigned(out, *self as u128);
+    }
+}
+
+impl FixedTag for u8 {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for u8 {
+    ghost fits = { λ it. it < 2 ^ 8 };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<u8> {
+        match read_unsigned(content, 1) {
+            Some(n) => Ok(n as u8),
+            None => Err(unsigned_number_error(content, 1)),
+        }
+    }
+}
+
+impl crate::encode::Encode for u8 {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.unsigned };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for u8 {
+    ghost fits = { specs.Fixed_fits types.Integer specs.unsigned (λ it. it < 2 ^ 8) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.unsigned it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<u8> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for u16 {
+    ghost content = { specs.unsigned };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(unsigned_len(*self as u128) as u32))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        put_unsigned(out, *self as u128);
+    }
+}
+
+impl FixedTag for u16 {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for u16 {
+    ghost fits = { λ it. it < 2 ^ 16 };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<u16> {
+        match read_unsigned(content, 2) {
+            Some(n) => Ok(n as u16),
+            None => Err(unsigned_number_error(content, 2)),
+        }
+    }
+}
+
+impl crate::encode::Encode for u16 {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.unsigned };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for u16 {
+    ghost fits = { specs.Fixed_fits types.Integer specs.unsigned (λ it. it < 2 ^ 16) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.unsigned it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<u16> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for u32 {
+    ghost content = { specs.unsigned };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(unsigned_len(*self as u128) as u32))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        put_unsigned(out, *self as u128);
+    }
+}
+
+impl FixedTag for u32 {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for u32 {
+    ghost fits = { λ it. it < 2 ^ 32 };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<u32> {
+        match read_unsigned(content, 4) {
+            Some(n) => Ok(n as u32),
+            None => Err(unsigned_number_error(content, 4)),
+        }
+    }
+}
+
+impl crate::encode::Encode for u32 {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.unsigned };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for u32 {
+    ghost fits = { specs.Fixed_fits types.Integer specs.unsigned (λ it. it < 2 ^ 32) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.unsigned it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<u32> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for u64 {
+    ghost content = { specs.unsigned };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(unsigned_len(*self as u128) as u32))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        put_unsigned(out, *self as u128);
+    }
+}
+
+impl FixedTag for u64 {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for u64 {
+    ghost fits = { λ it. it < 2 ^ 64 };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<u64> {
+        match read_unsigned(content, 8) {
+            Some(n) => Ok(n as u64),
+            None => Err(unsigned_number_error(content, 8)),
+        }
+    }
+}
+
+impl crate::encode::Encode for u64 {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.unsigned };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for u64 {
+    ghost fits = { specs.Fixed_fits types.Integer specs.unsigned (λ it. it < 2 ^ 64) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.unsigned it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<u64> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for u128 {
+    ghost content = { specs.unsigned };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(unsigned_len(*self as u128) as u32))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        put_unsigned(out, *self as u128);
+    }
+}
+
+impl FixedTag for u128 {
+    ghost the_tag = { types.Integer };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for u128 {
+    ghost fits = { λ it. it < 2 ^ 128 };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<u128> {
+        match read_unsigned(content, 16) {
+            Some(n) => Ok(n as u128),
+            None => Err(unsigned_number_error(content, 16)),
+        }
+    }
+}
+
+impl crate::encode::Encode for u128 {
+    ghost encoding = { specs.fixed_encoding types.Integer specs.unsigned };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for u128 {
+    ghost fits = { specs.Fixed_fits types.Integer specs.unsigned (λ it. it < 2 ^ 128) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Integer (specs.unsigned it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<u128> {
+        crate::decode::decode_fixed(reader)
+    }
+}

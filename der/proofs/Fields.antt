@@ -1,0 +1,98 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Fields with a CONTEXT-SPECIFIC tag: what is read is the one value that the input begins with.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fields ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.der.crate.needs as needs
+from Rattle.der.specs use ValidTag, constructed, context_tag, tlv
+from Rattle.der.specs.Lemmas.Lengths use content_shorter
+from native.List use length
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr
+
+pub optional-decode_explicit-returns-in_err-value-clause-missing {𝓁} :
+    needs.optional-decode_explicit-returns-in_err-value-clause-missing-goal {𝓁}
+optional-decode_explicit-returns-in_err-value-clause-missing generics known _ _ =
+    ( known.end-reader
+    , λ other rest fits same.
+        let encoding = generics.T-Encode.encoding in
+        let parts = known.tlv_of.ensures.only known.in-Some.field-0 known.in-Some.is (encoding other) rest
+          (generics.T-Decode.small other fits)
+          (known.remaining-input.ensures.value ∙ same
+            ∙ ap (λ t. tlv t (encoding other) ++ rest) (sym known.context_tag-tag.ensures.value)) in
+        let inner = known.new-inner.ensures.ok known.in_ok-inner.field-0 known.in_ok-inner.is in
+        (known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is).1 other [] fits
+          (inner ∙ parts.0 ∙ sym (append-nil _)) )
+
+pub optional-decode_explicit-returns-in_err-finish-clause-missing {𝓁} :
+    needs.optional-decode_explicit-returns-in_err-finish-clause-missing-goal {𝓁}
+optional-decode_explicit-returns-in_err-finish-clause-missing generics known _ _ =
+    ( known.end-reader
+    , λ other rest fits same.
+        let encoding = generics.T-Encode.encoding in
+        let parts = known.tlv_of.ensures.only known.in-Some.field-0 known.in-Some.is (encoding other) rest
+          (generics.T-Decode.small other fits)
+          (known.remaining-input.ensures.value ∙ same
+            ∙ ap (λ t. tlv t (encoding other) ++ rest) (sym known.context_tag-tag.ensures.value)) in
+        let inner = known.new-inner.ensures.ok known.in_ok-inner.field-0 known.in_ok-inner.is in
+        let only = known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is other [] fits
+          (inner ∙ parts.0 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is only.1 )
+
+pub optional-decode_explicit-returns-clause-only {𝓁} : needs.optional-decode_explicit-returns-clause-only-goal {𝓁}
+optional-decode_explicit-returns-clause-only generics known it is other rest fits same =
+    elim known.match-tlv_of.branch [
+        inl way ↦
+          let encoding = generics.T-Encode.encoding in
+          let it_is : way.in_ok-value.field-0 ≡ it = cc (way.value-is, is) in
+          let parts = known.tlv_of.ensures.only way.in-Some.field-0 way.in-Some.is (encoding other) rest
+            (generics.T-Decode.small other fits)
+            (known.remaining-input.ensures.value ∙ same
+              ∙ ap (λ t. tlv t (encoding other) ++ rest) (sym known.context_tag-tag.ensures.value)) in
+          let inner = way.new-inner.ensures.ok way.in_ok-inner.field-0 way.in_ok-inner.is in
+          let only = way.decode-value.ensures.only way.in_ok-value.field-0 way.in_ok-value.is other [] fits
+            (inner ∙ parts.0 ∙ sym (append-nil _)) in
+          (sym it_is ∙ only.0 , way.skip_to.ensures.value ∙ parts.1)
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+pub optional-decode_implicit-returns-clause-only {𝓁} : needs.optional-decode_implicit-returns-clause-only-goal {𝓁}
+optional-decode_implicit-returns-clause-only generics known it is other rest fits same =
+    elim known.match-tlv_of.branch [
+        inl way ↦
+          let content = generics.T-EncodeValue.content other in
+          let it_is : way.in_ok-value.field-0 ≡ it = cc (way.value-is, is) in
+          let the_tag = context_tag (constructed generics.T-FixedTag.the_tag) known.args.number in
+          let tag_is : known.context_tag-tag.result ≡ the_tag =
+            known.context_tag-tag.ensures.value
+            ∙ ap (λ c. context_tag c known.args.number)
+                (known.is_constructed.ensures.value ∙ ap constructed known.tag.ensures.value) in
+          let small : length content < 2 ^ 32 = omega only (fits.1, content_shorter the_tag content) in
+          let parts = known.tlv_of.ensures.only way.in-Some.field-0 way.in-Some.is content rest small
+            (known.remaining-input.ensures.value ∙ same ∙ ap (λ t. tlv t content ++ rest) (sym tag_is)) in
+          let found = way.decode_value-value.ensures.found way.in_ok-value.field-0 way.in_ok-value.is in
+          let equal = generics.T-DecodeValue.unique way.in_ok-value.field-0 other found.0 fits.0 (sym found.1 ∙ parts.0) in
+          (sym it_is ∙ equal , way.skip_to.ensures.value ∙ parts.1)
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+-- ---- Header
+
+pub header-impl-Header-peek-returns-clause-found {𝓁} : needs.header-impl-Header-peek-returns-clause-found-goal {𝓁}
+header-impl-Header-peek-returns-clause-found known it is =
+    elim known.match-any_of.branch [
+        inl way ↦
+          let found = known.any_of.ensures.found way.in-Some.field-0 way.in-Some.is in
+          let tag_is : way.in-Some.field-0.0 ≡ it.tag = cc (way.value-is, is) in
+          let len_is : way.len.result ≡ it.length.field-0 = cc (way.value-is, is) in
+          let content = way.in-Some.field-0.1.now in
+          let rest = way.in-Some.field-0.2.now in
+          ( subst ValidTag tag_is found.0
+          , (content , rest , found.1 ∙ ap (λ t. tlv t content ++ rest) tag_is , sym way.len.ensures.value ∙ len_is) )
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]

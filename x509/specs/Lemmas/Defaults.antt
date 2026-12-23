@@ -1,0 +1,27 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A field that has its DEFAULT value takes no bytes, as DER asks.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, false
+from Rattle.spki.specs use oid_encoding
+from Rattle.x509.specs use critical_encoding, extension_content, octets_encoding, tbs_content, version_encoding
+from Rattle.x509.types use Extension, TbsCertificate, V1
+from std.List use List, [], ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Version v1 isn't written.
+pub v1_absent : version_encoding V1 ≡ []
+v1_absent = refl
+
+-- Neither is a `critical` of FALSE.
+pub false_absent : critical_encoding false ≡ []
+false_absent = refl
+
+-- So an extension that isn't critical is its OID and then its value.
+pub plain_extension : (e : Extension) → e.critical ≡ false →
+    extension_content e ≡ oid_encoding e.extn_id ++ octets_encoding e.extn_value
+plain_extension e plain =
+    subst (λ c. oid_encoding e.extn_id ++ (critical_encoding c ++ octets_encoding e.extn_value)
+      ≡ oid_encoding e.extn_id ++ octets_encoding e.extn_value) (sym plain) refl

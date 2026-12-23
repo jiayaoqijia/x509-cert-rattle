@@ -1,0 +1,167 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! X.509 SubjectPublicKeyInfo and AlgorithmIdentifier (RFC 5280), after the Rust crate `spki` 0.8, in DER. Each
+//! value has one encoding, and `from_der` reads exactly the encodings.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use der::{
+    AnyRef, BitStringRef, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag, Length,
+    ObjectIdentifier, Result, SliceReader, Tag,
+};
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use Maybe, optional_encoding, tlv };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+ghost { from Rattle.der.types use Sequence };
+ghost { from Rattle.spki.specs.Lemmas use algorithm_unique, spki_unique };
+
+/// AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY OPTIONAL }
+#[derive(Clone, Drop)]
+pub struct AlgorithmIdentifierRef<'a> {
+    pub oid: ObjectIdentifier,
+    pub parameters: Option<AnyRef<'a>>,
+}
+
+/// SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING }
+#[derive(Clone, Drop)]
+pub struct SubjectPublicKeyInfoRef<'a> {
+    pub algorithm: AlgorithmIdentifierRef<'a>,
+    pub subject_public_key: BitStringRef<'a>,
+}
+
+/// The length of two parts one after the other, or an error if that is 2 ^ 32 or more
+fn sum(a: Length, b: Length) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ a.field-0 + b.field-0 }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ a.field-0 + b.field-0 }
+{
+    let total = a.value() as u64 + b.value() as u64;
+    if total > u32::MAX as u64 {
+        return Err(Error::new(ErrorKind::Overflow));
+    }
+    Ok(Length::new(total as u32))
+}
+
+impl<'a> EncodeValue for AlgorithmIdentifierRef<'a> {
+    ghost content = { specs.algorithm_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let oid = self.oid.encoded_len()?;
+        let parameters = self.parameters.encoded_len()?;
+        sum(oid, parameters)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.oid.encode(out);
+        let _ = self.parameters.encode(out);
+    }
+}
+
+impl<'a> FixedTag for AlgorithmIdentifierRef<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> DecodeValue<'a> for AlgorithmIdentifierRef<'a> {
+    ghost fits = { specs.algorithm_fits };
+    ghost unique = { algorithm_unique };
+
+    fn decode_value(content: &'a [u8]) -> Result<AlgorithmIdentifierRef<'a>> {
+        if content.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Sequence }));
+        }
+        let mut reader = SliceReader::new(content)?;
+        let oid = ObjectIdentifier::decode(&mut reader)?;
+        let parameters = if reader.is_finished() { None } else { Some(AnyRef::decode(&mut reader)?) };
+        reader.finish()?;
+        Ok(AlgorithmIdentifierRef { oid, parameters })
+    }
+}
+
+impl<'a> Encode for AlgorithmIdentifierRef<'a> {
+    ghost encoding = { specs.algorithm_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for AlgorithmIdentifierRef<'a> {
+    ghost fits = { specs.algorithm_whole_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.algorithm_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<AlgorithmIdentifierRef<'a>> {
+        der::decode_fixed(reader)
+    }
+}
+
+impl<'a> EncodeValue for SubjectPublicKeyInfoRef<'a> {
+    ghost content = { specs.spki_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let algorithm = self.algorithm.encoded_len()?;
+        let key = self.subject_public_key.encoded_len()?;
+        sum(algorithm, key)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.algorithm.encode(out);
+        let _ = self.subject_public_key.encode(out);
+    }
+}
+
+impl<'a> FixedTag for SubjectPublicKeyInfoRef<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> DecodeValue<'a> for SubjectPublicKeyInfoRef<'a> {
+    ghost fits = { specs.spki_fits };
+    ghost unique = { spki_unique };
+
+    fn decode_value(content: &'a [u8]) -> Result<SubjectPublicKeyInfoRef<'a>> {
+        if content.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Sequence }));
+        }
+        let mut reader = SliceReader::new(content)?;
+        let algorithm = AlgorithmIdentifierRef::decode(&mut reader)?;
+        let subject_public_key = BitStringRef::decode(&mut reader)?;
+        reader.finish()?;
+        Ok(SubjectPublicKeyInfoRef { algorithm, subject_public_key })
+    }
+}
+
+impl<'a> Encode for SubjectPublicKeyInfoRef<'a> {
+    ghost encoding = { specs.spki_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for SubjectPublicKeyInfoRef<'a> {
+    ghost fits = { specs.spki_whole_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.spki_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<SubjectPublicKeyInfoRef<'a>> {
+        der::decode_fixed(reader)
+    }
+}

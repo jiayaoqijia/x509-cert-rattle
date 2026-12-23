@@ -1,0 +1,209 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! OPTIONAL fields, and fields with a CONTEXT-SPECIFIC tag, EXPLICIT or IMPLICIT
+
+use crate::decode::{Decode, DecodeValue};
+use crate::encode::{Encode, EncodeValue, FixedTag, tlv_len};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::{self, Length};
+use crate::reader::SliceReader;
+use crate::reading;
+use crate::{Tag, TagNumber};
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use None_fits, Only, Reads, identifier, tlv };
+
+impl<T: Encode + Drop> Encode for Option<T> {
+    ghost encoding = { specs.optional_encoding T-Encode.encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        match self {
+            Some(value) => value.encoded_len(),
+            None => Ok(Length::new(0)),
+        }
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            Some(value) => value.encode(out),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Reads a value of a type with a fixed tag if the reader begins with that tag. Else it gives `None`, and the reader
+/// stays as it is.
+pub fn decode_optional<'a, T: Decode<'a> + FixedTag>(reader: &mut SliceReader<'a>) -> Result<Option<T>>
+    ensures absent {
+        result ≡ Ok None → (reader.new ≡ reader.old) × ((rest : List ℕ) → reader.old ≢ identifier T-FixedTag.the_tag ++ rest)
+    }
+    ensures found { (it : _) → result ≡ Ok (Some it) → Reads T-Encode.encoding T-Decode.fits reader.old it reader.new }
+    ensures only { (it : _) → result ≡ Ok (Some it) → Only T-Encode.encoding T-Decode.fits reader.old it reader.new }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) × None_fits T-Encode.encoding T-Decode.fits reader.old
+    }
+{
+    match T::tag().starts(reader.remaining()) {
+        None => Ok(None),
+        Some(_) => Ok(Some(T::decode(reader)?)),
+    }
+}
+
+/// The tag of a field `[number]`
+#[inline]
+pub fn context_tag(number: u32, constructed: bool) -> Tag
+    ensures { result ≡ specs.context_tag constructed number }
+{
+    Tag::ContextSpecific { constructed, number: TagNumber(number) }
+}
+
+/// How many bytes a field `[number] EXPLICIT` takes
+pub fn explicit_len<T: Encode>(number: u32, value: &T) -> Result<Length>
+    ensures ok {
+        (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.explicit_encoding number T-Encode.encoding value.now)
+    }
+    ensures error {
+        (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.explicit_encoding number T-Encode.encoding value.now)
+    }
+{
+    let size = value.encoded_len()?;
+    tlv_len(context_tag(number, true), size)
+}
+
+/// Writes a field `[number] EXPLICIT`: the tag, the length, and then the whole encoding of the value.
+pub fn encode_explicit<T: Encode>(number: u32, value: &T, out: &mut Vec<u8>) -> Result<()>
+    ensures ok {
+        (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.explicit_encoding number T-Encode.encoding value.now
+    }
+    ensures error {
+        (error : _) → result ≡ Err error →
+        (out.new ≡ out.old) × (2 ^ 32 ≤ length (specs.explicit_encoding number T-Encode.encoding value.now))
+    }
+{
+    let size = value.encoded_len()?;
+    let tag = context_tag(number, true);
+    tlv_len(tag, size)?;
+    tag.write(out);
+    size.write(out);
+    let _ = value.encode(out);
+    Ok(())
+}
+
+/// Reads a field `[number] EXPLICIT` if the reader begins with its tag. Else it gives `None`, and the reader stays as
+/// it is.
+pub fn decode_explicit<'a, T: Decode<'a>>(reader: &mut SliceReader<'a>, number: u32) -> Result<Option<T>>
+    ensures absent {
+        result ≡ Ok None → (reader.new ≡ reader.old)
+        × ((rest : List ℕ) → reader.old ≢ identifier (specs.context_tag true number) ++ rest)
+    }
+    ensures found {
+        (it : _) → result ≡ Ok (Some it) →
+        Reads (specs.explicit_encoding number T-Encode.encoding) T-Decode.fits reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok (Some it) →
+        Only (specs.explicit_encoding number T-Encode.encoding) T-Decode.fits reader.old it reader.new
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old)
+        × None_fits (specs.explicit_encoding number T-Encode.encoding) T-Decode.fits reader.old
+    }
+{
+    let input = reader.remaining();
+    let tag = context_tag(number, true);
+    if tag.starts(input).is_none() {
+        return Ok(None);
+    }
+    match reading::tlv_of(input, tag) {
+        Some((content, rest)) => {
+            let mut inner = SliceReader::new(content)?;
+            let value = T::decode(&mut inner)?;
+            inner.finish()?;
+            reader.skip_to(rest);
+            Ok(Some(value))
+        }
+        None => Err(reading::tlv_error(input, tag)),
+    }
+}
+
+/// How many bytes a field `[number] IMPLICIT` takes
+pub fn implicit_len<T: EncodeValue + FixedTag>(number: u32, value: &T) -> Result<Length>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        it.field-0 ≡ length (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content value.now)
+    }
+    ensures error {
+        (error : _) → result ≡ Err error →
+        2 ^ 32 ≤ length (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content value.now)
+    }
+{
+    let size = value.value_len()?;
+    tlv_len(context_tag(number, T::tag().is_constructed()), size)
+}
+
+/// Writes a field `[number] IMPLICIT`: the tag in place of the value's own, the length, and the content of the value.
+pub fn encode_implicit<T: EncodeValue + FixedTag>(number: u32, value: &T, out: &mut Vec<u8>) -> Result<()>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        out.new ≡ out.old ++ specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content value.now
+    }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old)
+        × (2 ^ 32 ≤ length (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content value.now))
+    }
+{
+    let size = value.value_len()?;
+    let tag = context_tag(number, T::tag().is_constructed());
+    tlv_len(tag, size)?;
+    tag.write(out);
+    size.write(out);
+    value.encode_value(out);
+    Ok(())
+}
+
+/// Reads a field `[number] IMPLICIT` if the reader begins with its tag. Else it gives `None`, and the reader stays as
+/// it is.
+pub fn decode_implicit<'a, T: DecodeValue<'a> + FixedTag>(reader: &mut SliceReader<'a>, number: u32)
+    -> Result<Option<T>>
+    ensures absent {
+        result ≡ Ok None → (reader.new ≡ reader.old)
+        × ((rest : List ℕ) → reader.old ≢
+            identifier (specs.context_tag (specs.constructed T-FixedTag.the_tag) number) ++ rest)
+    }
+    ensures found {
+        (it : _) → result ≡ Ok (Some it) →
+        Reads (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content)
+          (specs.Fixed_fits (specs.context_tag (specs.constructed T-FixedTag.the_tag) number)
+            T-EncodeValue.content T-DecodeValue.fits)
+          reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok (Some it) →
+        Only (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content)
+          (specs.Fixed_fits (specs.context_tag (specs.constructed T-FixedTag.the_tag) number)
+            T-EncodeValue.content T-DecodeValue.fits)
+          reader.old it reader.new
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old)
+        × None_fits (specs.implicit_encoding number T-FixedTag.the_tag T-EncodeValue.content)
+            (specs.Fixed_fits (specs.context_tag (specs.constructed T-FixedTag.the_tag) number)
+              T-EncodeValue.content T-DecodeValue.fits)
+            reader.old
+    }
+{
+    let input = reader.remaining();
+    let tag = context_tag(number, T::tag().is_constructed());
+    if tag.starts(input).is_none() {
+        return Ok(None);
+    }
+    match reading::tlv_of(input, tag) {
+        Some((content, rest)) => {
+            let value = T::decode_value(content)?;
+            reader.skip_to(rest);
+            Ok(Some(value))
+        }
+        None => Err(reading::tlv_error(input, tag)),
+    }
+}

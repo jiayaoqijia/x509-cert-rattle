@@ -1,0 +1,52 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The tag and the length that begin a TLV
+
+use crate::error::Result;
+use crate::length::{self, Length};
+use crate::reading;
+use crate::Tag;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use ValidTag, identifier, length_bytes, tlv };
+
+/// The tag and the length of the content of a TLV
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Header {
+    /// The tag
+    pub tag: Tag,
+    /// How many bytes of content follow the header
+    pub length: Length,
+}
+
+impl Header {
+    /// The header of the TLV that `input` begins with, if it begins with a whole TLV
+    pub fn peek(input: &[u8]) -> Result<Header>
+        ensures found {
+            (it : _) → result ≡ Ok it → ValidTag it.tag
+            × ((content rest : List ℕ) × (input.now ≡ tlv it.tag content ++ rest) × (length content ≡ it.length.field-0))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (tag : _) (content rest : List ℕ) → ValidTag tag → length content < 2 ^ 32 →
+            input.now ≡ tlv tag content ++ rest → (it.tag ≡ tag) × (it.length.field-0 ≡ length content)
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (tag : _) (content rest : List ℕ) → ValidTag tag →
+            length content < 2 ^ 32 → input.now ≢ tlv tag content ++ rest
+        }
+    {
+        match reading::any_of(input) {
+            Some((tag, content, _)) => Ok(Header { tag, length: Length(content.len() as u32) }),
+            None => Err(reading::any_error(input)),
+        }
+    }
+
+    /// Writes the tag and the length after what is in `out`.
+    pub fn encode(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ identifier self.now.tag ++ length_bytes self.now.length.field-0 }
+    {
+        self.tag.write(out);
+        self.length.write(out);
+    }
+}

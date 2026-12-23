@@ -1,0 +1,356 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! SEQUENCE, SEQUENCE OF and SET OF
+
+use crate::decode::{Decode, DecodeValue};
+use crate::encode::{Encode, EncodeValue, FixedTag, tlv_len};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::{self, Length};
+use crate::reader::SliceReader;
+use crate::reading;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use get_elem?, length };
+ghost { from Rattle.der.specs use Each, Forced, all_of, sorted, tlv };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+ghost { from std.List use map };
+
+/// The content of a SEQUENCE, borrowed, to be read field by field. A contract sees the bytes of the content.
+#[derive(Clone, Copy, Drop)]
+pub struct SequenceRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for SequenceRef<'a> {
+    ghost Value = { List ℕ };
+    ghost SequenceRef = { λ bytes. bytes.now };
+}
+
+impl<'a> SequenceRef<'a> {
+    /// These bytes as the content
+    #[inline]
+    pub fn new(bytes: &'a [u8]) -> Result<SequenceRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ bytes.now }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length bytes.now }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Sequence }));
+        }
+        Ok(SequenceRef { bytes })
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// A reader over the content
+    #[inline]
+    pub fn reader(&self) -> Result<SliceReader<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ self.now }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length self.now }
+    {
+        SliceReader::new(self.bytes)
+    }
+}
+
+impl<'a> EncodeValue for SequenceRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.bytes)
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.bytes);
+    }
+}
+
+impl<'a> FixedTag for SequenceRef<'a> {
+    ghost the_tag = { types.Sequence };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> DecodeValue<'a> for SequenceRef<'a> {
+    ghost fits = { specs.any_fits };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<SequenceRef<'a>> {
+        Ok(SequenceRef { bytes: content })
+    }
+}
+
+impl<'a> Encode for SequenceRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.Sequence specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for SequenceRef<'a> {
+    ghost fits = { specs.Fixed_fits types.Sequence specs.bytes_content specs.any_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Sequence (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut SliceReader<'a>) -> Result<SequenceRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+/// How many bytes the encodings of the items take, one after the other
+pub fn items_len<T: Encode>(items: &[T]) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (all_of T-Encode.encoding items.now) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (all_of T-Encode.encoding items.now) }
+{
+    let mut total: u64 = 0;
+    let mut i: usize = 0;
+    while i < items.len() {
+        let size = items[i].encoded_len()?;
+        total += size.value() as u64;
+        if total > u32::MAX as u64 {
+            return Err(Error::new(ErrorKind::Overflow));
+        }
+        i += 1;
+    }
+    Ok(Length::new(total as u32))
+}
+
+/// Writes the encodings of the items after what is in `out`, if they take less than 2 ^ 32 bytes.
+pub fn encode_items<T: Encode>(items: &[T], out: &mut Vec<u8>)
+    requires { length (all_of T-Encode.encoding items.now) < 2 ^ 32 }
+    ensures { out.new ≡ out.old ++ all_of T-Encode.encoding items.now }
+{
+    let mut i: usize = 0;
+    while i < items.len() {
+        let _ = items[i].encode(out);
+        i += 1;
+    }
+}
+
+/// Reads values of a type, one after the other, until no byte is left.
+pub fn decode_items<'a, T: Decode<'a>>(content: &'a [u8]) -> Result<Vec<T>>
+    requires { length content.now < 2 ^ 32 }
+    ensures found {
+        (items : _) → result ≡ Ok items → Each T-Decode.fits items × (content.now ≡ all_of T-Encode.encoding items)
+    }
+    ensures only {
+        (items : _) → result ≡ Ok items → (others : _) → Each T-Decode.fits others →
+        content.now ≡ all_of T-Encode.encoding others → items ≡ others
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (others : _) → Each T-Decode.fits others →
+        content.now ≢ all_of T-Encode.encoding others
+    }
+{
+    let mut reader = SliceReader::new(content)?;
+    let mut items: Vec<T> = Vec::new();
+    while !reader.is_finished() {
+        let item = T::decode(&mut reader)?;
+        items.push(item);
+    }
+    Ok(items)
+}
+
+impl<T: Encode + Drop> Encode for Vec<T> {
+    ghost encoding = { λ items. tlv types.Sequence (all_of T-Encode.encoding items) };
+
+    fn encoded_len(&self) -> Result<Length> {
+        let size = items_len(self)?;
+        tlv_len(Tag::Sequence, size)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        let size = items_len(self)?;
+        tlv_len(Tag::Sequence, size)?;
+        Tag::Sequence.write(out);
+        size.write(out);
+        encode_items(self, out);
+        Ok(())
+    }
+}
+
+impl<'a, T: Decode<'a>> Decode<'a> for Vec<T> {
+    ghost fits = {
+        λ items. Each T-Decode.fits items × (length (tlv types.Sequence (all_of T-Encode.encoding items)) < 2 ^ 32)
+    };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ items _. tlv_some types.Sequence (all_of T-Encode.encoding items) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Vec<T>> {
+        let input = reader.remaining();
+        match reading::tlv_of(input, Tag::Sequence) {
+            Some((content, rest)) => {
+                let items = decode_items::<T>(content)?;
+                reader.skip_to(rest);
+                Ok(items)
+            }
+            None => Err(reading::tlv_error(input, Tag::Sequence)),
+        }
+    }
+}
+
+/// Whether `a` comes before `b`, or is the same: byte by byte, and a shorter one first if it begins the other
+pub fn bytes_le(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.bytes_le a.now b.now }
+{
+    let mut i: usize = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        if a[i] < b[i] {
+            return true;
+        }
+        if a[i] > b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Reads values of a type, one after the other, until no byte is left, and checks that their encodings are in order.
+pub fn decode_set_items<'a, T: Decode<'a>>(content: &'a [u8]) -> Result<Vec<T>>
+    requires { length content.now < 2 ^ 32 }
+    ensures found {
+        (items : _) → result ≡ Ok items →
+        Each T-Decode.fits items × (content.now ≡ all_of T-Encode.encoding items)
+        × (sorted (map T-Encode.encoding items) ≡ true)
+    }
+    ensures only {
+        (items : _) → result ≡ Ok items → (others : _) → Each T-Decode.fits others →
+        content.now ≡ all_of T-Encode.encoding others → items ≡ others
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (others : _) → Each T-Decode.fits others →
+        sorted (map T-Encode.encoding others) ≡ true → content.now ≢ all_of T-Encode.encoding others
+    }
+{
+    let mut reader = SliceReader::new(content)?;
+    let mut items: Vec<T> = Vec::new();
+    let mut previous: &[u8] = &[];
+    while !reader.is_finished() {
+        let before = reader.remaining();
+        let item = T::decode(&mut reader)?;
+        let current = &before[..before.len() - reader.remaining_len()];
+        if items.len() > 0 && !bytes_le(previous, current) {
+            return Err(Error::new(ErrorKind::SetOrdering));
+        }
+        previous = current;
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// A SET OF: values whose encodings are in order. A contract sees the list of values.
+#[derive(Drop)]
+pub struct SetOfVec<T: Drop> {
+    items: Vec<T>,
+}
+
+impl<T: Drop> Model for SetOfVec<T> {
+    ghost Value = { List T };
+    ghost SetOfVec = { λ items. items };
+}
+
+impl<T: Encode + Drop> SetOfVec<T> {
+    /// The set of these values, if their encodings are in order
+    pub fn from_sorted(items: Vec<T>) -> Result<SetOfVec<T>>
+        ensures ok {
+            (it : _) → result ≡ Ok it → (it ≡ items) × (sorted (map T-Encode.encoding items) ≡ true)
+        }
+        ensures error {
+            (error : _) → result ≡ Err error → (sorted (map T-Encode.encoding items) ≡ false)
+            ⊎ ((index : ℕ) × (it : _) × (get_elem? items index ≡ Some it) × (2 ^ 32 ≤ length (T-Encode.encoding it)))
+        }
+    {
+        let mut previous: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < items.len() {
+            let mut current: Vec<u8> = Vec::new();
+            if items[i].encode(&mut current).is_err() {
+                return Err(Error::new(ErrorKind::Overflow));
+            }
+            if i > 0 && !bytes_le(&previous, &current) {
+                return Err(Error::new(ErrorKind::SetOrdering));
+            }
+            previous = current;
+            i += 1;
+        }
+        Ok(SetOfVec { items })
+    }
+
+    /// The values
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        &self.items
+    }
+
+    /// How many values there are
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.items.len()
+    }
+}
+
+impl<T: Encode + Drop> Encode for SetOfVec<T> {
+    ghost encoding = { λ items. tlv types.Set (all_of T-Encode.encoding items) };
+
+    fn encoded_len(&self) -> Result<Length> {
+        let size = items_len(&self.items)?;
+        tlv_len(Tag::Set, size)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        let size = items_len(&self.items)?;
+        tlv_len(Tag::Set, size)?;
+        Tag::Set.write(out);
+        size.write(out);
+        encode_items(&self.items, out);
+        Ok(())
+    }
+}
+
+impl<'a, T: Decode<'a>> Decode<'a> for SetOfVec<T> {
+    ghost fits = {
+        λ items. Each T-Decode.fits items × (sorted (map T-Encode.encoding items) ≡ true)
+          × (length (tlv types.Set (all_of T-Encode.encoding items)) < 2 ^ 32)
+    };
+    ghost small = { λ _ fits. fits.2 };
+    ghost some = { λ items _. tlv_some types.Set (all_of T-Encode.encoding items) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<SetOfVec<T>> {
+        let input = reader.remaining();
+        match reading::tlv_of(input, Tag::Set) {
+            Some((content, rest)) => {
+                let items = decode_set_items::<T>(content)?;
+                reader.skip_to(rest);
+                Ok(SetOfVec { items })
+            }
+            None => Err(reading::tlv_error(input, Tag::Set)),
+        }
+    }
+}

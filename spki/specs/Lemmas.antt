@@ -1,0 +1,118 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- No two values have encodings with which one input begins: for the fields, and then for the structures.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use None, Option, Some
+from Rattle.der.specs use Maybe, identifier, length_bytes, optional_encoding, tlv
+from Rattle.der.specs.Lemmas.Lengths use content_shorter, counted_unique, tlv_parts, tlv_some, tlv_unique
+from Rattle.der.specs.Lemmas.Tags use identifier_unique
+from Rattle.der.types use BitString, ObjectIdentifier, Sequence, Tag
+from Rattle.spki.specs use
+    algorithm_content, algorithm_encoding, algorithm_fits, algorithm_whole_fits, any_encoding, any_fits,
+    bits_encoding, bits_fits, oid_encoding, oid_fits, spki_content, spki_fits
+from Rattle.spki.types use AlgorithmIdentifierRef, SubjectPublicKeyInfoRef
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub small_content : (tag : Tag) (content : List ℕ) → length (tlv tag content) < 2 ^ 32 → length content < 2 ^ 32
+small_content tag content small = omega only (small, content_shorter tag content)
+
+pub oid_unique : (a b xs ys : List ℕ) → oid_fits a → oid_fits b → oid_encoding a ++ xs ≡ oid_encoding b ++ ys →
+    (a ≡ b) × (xs ≡ ys)
+oid_unique a b xs ys fa fb same =
+    tlv_unique ObjectIdentifier a b xs ys (small_content ObjectIdentifier a fa.1) (small_content ObjectIdentifier b fb.1)
+      same
+
+pub any_unique : (a b : Tag × List ℕ) (xs ys : List ℕ) → any_fits a → any_fits b →
+    any_encoding a ++ xs ≡ any_encoding b ++ ys → (a ≡ b) × (xs ≡ ys)
+any_unique a b xs ys fa fb same =
+    let ids = identifier_unique a.0 b.0 (length_bytes (length a.1) ++ (a.1 ++ xs))
+      (length_bytes (length b.1) ++ (b.1 ++ ys)) fa.0 fb.0
+      (sym (tlv_parts a.0 a.1 xs) ∙ same ∙ tlv_parts b.0 b.1 ys) in
+    let rest = counted_unique a.1 b.1 xs ys (small_content a.0 a.1 fa.1) (small_content b.0 b.1 fb.1)
+      (append_assoc (length_bytes (length a.1)) a.1 xs ∙ ids.1 ∙ sym (append_assoc (length_bytes (length b.1)) b.1 ys)) in
+    let tags = ids.0 in
+    let contents = rest.0 in
+    (cc (tags, contents), rest.1)
+
+pub bits_unique : (a b : ℕ × List ℕ) (xs ys : List ℕ) → bits_fits a → bits_fits b →
+    bits_encoding a ++ xs ≡ bits_encoding b ++ ys → (a ≡ b) × (xs ≡ ys)
+bits_unique a b xs ys fa fb same =
+    let parts = tlv_unique BitString (a.0 ∷ a.1) (b.0 ∷ b.1) xs ys (small_content BitString (a.0 ∷ a.1) fa.1)
+      (small_content BitString (b.0 ∷ b.1) fb.1) same in
+    let both = parts.0 in
+    (cc both, parts.1)
+
+pub parameters_unique : (p q : Option (Tag × List ℕ)) → Maybe any_fits p → Maybe any_fits q →
+    optional_encoding any_encoding p ≡ optional_encoding any_encoding q → p ≡ q
+parameters_unique None None _ _ _ = refl
+parameters_unique None (Some b) _ _ same = absurd (omega only (tlv_some b.0 b.1, ap length same))
+parameters_unique (Some a) None _ _ same = absurd (omega only (tlv_some a.0 a.1, ap length same))
+parameters_unique (Some a) (Some b) fa fb same =
+    ap Some (any_unique a b [] [] fa fb (append-nil (tlv a.0 a.1) ∙ same ∙ sym (append-nil (tlv b.0 b.1)))).0
+
+pub algorithm_unique : (a b : AlgorithmIdentifierRef) → algorithm_fits a → algorithm_fits b →
+    algorithm_content a ≡ algorithm_content b → a ≡ b
+algorithm_unique a b fa fb same =
+    let parts = oid_unique a.oid b.oid (optional_encoding any_encoding a.parameters)
+      (optional_encoding any_encoding b.parameters) fa.0 fb.0 same in
+    let oids = parts.0 in
+    let parameters = parameters_unique a.parameters b.parameters fa.1 fb.1 parts.1 in
+    cc (oids, parameters)
+
+pub algorithm_whole_unique : (a b : AlgorithmIdentifierRef) (xs ys : List ℕ) → algorithm_whole_fits a →
+    algorithm_whole_fits b → algorithm_encoding a ++ xs ≡ algorithm_encoding b ++ ys → (a ≡ b) × (xs ≡ ys)
+algorithm_whole_unique a b xs ys fa fb same =
+    let parts = tlv_unique Sequence (algorithm_content a) (algorithm_content b) xs ys fa.0.2 fb.0.2 same in
+    (algorithm_unique a b fa.0 fb.0 parts.0, parts.1)
+
+pub spki_unique : (a b : SubjectPublicKeyInfoRef) → spki_fits a → spki_fits b → spki_content a ≡ spki_content b →
+    a ≡ b
+spki_unique a b fa fb same =
+    let first = algorithm_whole_unique a.algorithm b.algorithm (bits_encoding a.subject_public_key)
+      (bits_encoding b.subject_public_key) fa.0 fb.0 same in
+    let keys = bits_unique a.subject_public_key b.subject_public_key [] [] fa.1 fb.1
+      (append-nil _ ∙ first.1 ∙ sym (append-nil _)) in
+    let algorithms = first.0 in
+    let key = keys.0 in
+    cc (algorithms, key)
+
+-- ---- For the readers
+
+-- What follows the OID is not empty, so there are parameters, and it is their encoding.
+pub parameters_some : (q : Option (Tag × List ℕ)) (r : List ℕ) → Maybe any_fits q →
+    r ≡ optional_encoding any_encoding q → (r ≡ [] → ⊥) →
+    (p : Tag × List ℕ) × (q ≡ Some p) × any_fits p × (r ≡ any_encoding p ++ [])
+parameters_some None r _ same empty = absurd (empty same)
+parameters_some (Some p) r fits same _ = (p , refl , fits , same ∙ sym (append-nil (tlv p.0 p.1)))
+
+-- The fields of an AlgorithmIdentifier that was read
+pub algorithm_read : (content oid : List ℕ) (q : Option (Tag × List ℕ)) (it : AlgorithmIdentifierRef) →
+    it.oid ≡ oid → it.parameters ≡ q → oid_fits oid → Maybe any_fits q → length content < 2 ^ 32 →
+    content ≡ oid_encoding oid ++ optional_encoding any_encoding q →
+    algorithm_fits it × (content ≡ algorithm_content it)
+algorithm_read content oid q it oid_is parameters_is oid_fit parameters_fit small same =
+    let whole : content ≡ algorithm_content it =
+      same ∙ ap (λ o. oid_encoding o ++ optional_encoding any_encoding q) (sym oid_is)
+      ∙ ap (λ p. oid_encoding it.oid ++ optional_encoding any_encoding p) (sym parameters_is) in
+    ( ( subst oid_fits (sym oid_is) oid_fit
+      , subst (Maybe any_fits) (sym parameters_is) parameters_fit
+      , subst (λ bytes. length bytes < 2 ^ 32) whole small )
+    , whole )
+
+-- The fields of a SubjectPublicKeyInfo that was read
+pub spki_read : (content : List ℕ) (algorithm : AlgorithmIdentifierRef) (key : ℕ × List ℕ)
+    (it : SubjectPublicKeyInfoRef) → it.algorithm ≡ algorithm → it.subject_public_key ≡ key →
+    algorithm_whole_fits algorithm → bits_fits key → length content < 2 ^ 32 →
+    content ≡ algorithm_encoding algorithm ++ bits_encoding key → spki_fits it × (content ≡ spki_content it)
+spki_read content algorithm key it algorithm_is key_is algorithm_fit key_fit small same =
+    let whole : content ≡ spki_content it =
+      same ∙ ap (λ a. algorithm_encoding a ++ bits_encoding key) (sym algorithm_is)
+      ∙ ap (λ k. algorithm_encoding it.algorithm ++ bits_encoding k) (sym key_is) in
+    ( ( subst algorithm_whole_fits (sym algorithm_is) algorithm_fit
+      , subst bits_fits (sym key_is) key_fit
+      , subst (λ bytes. length bytes < 2 ^ 32) whole small )
+    , whole )

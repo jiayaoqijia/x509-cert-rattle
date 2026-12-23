@@ -1,0 +1,554 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing and reading a TBSCertificate, field after field. Made by a script from a list of the fields.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tbs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true, inl, inr
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use tlv
+from Rattle.der.types use Sequence
+from Rattle.spki.specs use algorithm_encoding, algorithm_whole_fits, spki_encoding, spki_whole_fits
+from Rattle.x509.crate.proofs.Fields use appended
+from Rattle.x509.crate.proofs.Starts use
+    appended_exact, certificate_length, not_ca, not_first, not_second, not_small, not_third, not_version
+from Rattle.x509.specs use
+    any_bool, basic_content, critical_encoding, small_encoding, small_fits, bits_encoding, bits_fits,
+    certificate_content, extensions_encoding, extensions_fits, full_bits_encoding,
+    full_bits_fits, name_encoding, name_fits, serial_encoding, serial_fits, tbs_content, tbs_encoding, tbs_fits,
+    validity_encoding, validity_fits, version_encoding, version_fits
+from Rattle.x509.types use TbsCertificate
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub tbs_length : (t : TbsCertificate) → length (tbs_content t) ≡ length (version_encoding t.version) + length (serial_encoding t.serial_number) + length (algorithm_encoding t.signature) + length (name_encoding t.issuer) + length (validity_encoding t.validity) + length (name_encoding t.subject) + length (spki_encoding t.subject_public_key_info) + length (bits_encoding 1 t.issuer_unique_id) + length (bits_encoding 2 t.subject_unique_id) + length (extensions_encoding t.extensions)
+tbs_length t = omega only (length-append (version_encoding t.version) (serial_encoding t.serial_number ++ (algorithm_encoding t.signature ++ (name_encoding t.issuer ++ (validity_encoding t.validity ++ (name_encoding t.subject ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions))))))))), length-append (serial_encoding t.serial_number) (algorithm_encoding t.signature ++ (name_encoding t.issuer ++ (validity_encoding t.validity ++ (name_encoding t.subject ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions)))))))), length-append (algorithm_encoding t.signature) (name_encoding t.issuer ++ (validity_encoding t.validity ++ (name_encoding t.subject ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions))))))), length-append (name_encoding t.issuer) (validity_encoding t.validity ++ (name_encoding t.subject ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions)))))), length-append (validity_encoding t.validity) (name_encoding t.subject ++ (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions))))), length-append (name_encoding t.subject) (spki_encoding t.subject_public_key_info ++ (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions)))), length-append (spki_encoding t.subject_public_key_info) (bits_encoding 1 t.issuer_unique_id ++ (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions))), length-append (bits_encoding 1 t.issuer_unique_id) (bits_encoding 2 t.subject_unique_id ++ (extensions_encoding t.extensions)), length-append (bits_encoding 2 t.subject_unique_id) (extensions_encoding t.extensions))
+
+pub impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-8 {𝓁} : needs.impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-8-goal {𝓁}
+impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-8 known =
+    let p0 = known.version_len-total.ensures.ok known.in_ok-total.field-0 known.in_ok-total.is in
+    let p1 = known.encoded_len.ensures.ok known.in_ok-encoded_len.field-0 known.in_ok-encoded_len.is in
+    let p2 = known.encoded_len-2.ensures.ok known.in_ok-encoded_len-2.field-0 known.in_ok-encoded_len-2.is in
+    let p3 = known.encoded_len-3.ensures.ok known.in_ok-encoded_len-3.field-0 known.in_ok-encoded_len-3.is in
+    let p4 = known.encoded_len-4.ensures.ok known.in_ok-encoded_len-4.field-0 known.in_ok-encoded_len-4.is in
+    let p5 = known.encoded_len-5.ensures.ok known.in_ok-encoded_len-5.field-0 known.in_ok-encoded_len-5.is in
+    let p6 = known.encoded_len-6.ensures.ok known.in_ok-encoded_len-6.field-0 known.in_ok-encoded_len-6.is in
+    let p7 = known.bits_len.ensures.ok known.in_ok-bits_len.field-0 known.in_ok-bits_len.is in
+    let s0 = known.sum-total.ensures.ok known.in_ok-total-2.field-0 known.in_ok-total-2.is in
+    let s1 = known.sum-total-2.ensures.ok known.in_ok-total-3.field-0 known.in_ok-total-3.is in
+    let s2 = known.sum-total-3.ensures.ok known.in_ok-total-4.field-0 known.in_ok-total-4.is in
+    let s3 = known.sum-total-4.ensures.ok known.in_ok-total-5.field-0 known.in_ok-total-5.is in
+    let s4 = known.sum-total-5.ensures.ok known.in_ok-total-6.field-0 known.in_ok-total-6.is in
+    let s5 = known.sum-total-6.ensures.ok known.in_ok-total-7.field-0 known.in_ok-total-7.is in
+    let whole = tbs_length known.args.self.now in
+    record {
+      ok = λ _ is. absurd (cc is);
+      error = λ _ _. let over = known.sum-total-7.ensures.error known.in_err-total-8.field-0 known.in_err-total-8.is in
+        omega only (over, p0, p1, p2, p3, p4, p5, p6, p7, s0, s1, s2, s3, s4, s5, whole)
+    }
+
+pub impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-9 {𝓁} : needs.impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-9-goal {𝓁}
+impl-EncodeValue-for-TbsCertificate-a-value_len-returns-in_err-total-9 known =
+    let p0 = known.version_len-total.ensures.ok known.in_ok-total.field-0 known.in_ok-total.is in
+    let p1 = known.encoded_len.ensures.ok known.in_ok-encoded_len.field-0 known.in_ok-encoded_len.is in
+    let p2 = known.encoded_len-2.ensures.ok known.in_ok-encoded_len-2.field-0 known.in_ok-encoded_len-2.is in
+    let p3 = known.encoded_len-3.ensures.ok known.in_ok-encoded_len-3.field-0 known.in_ok-encoded_len-3.is in
+    let p4 = known.encoded_len-4.ensures.ok known.in_ok-encoded_len-4.field-0 known.in_ok-encoded_len-4.is in
+    let p5 = known.encoded_len-5.ensures.ok known.in_ok-encoded_len-5.field-0 known.in_ok-encoded_len-5.is in
+    let p6 = known.encoded_len-6.ensures.ok known.in_ok-encoded_len-6.field-0 known.in_ok-encoded_len-6.is in
+    let p7 = known.bits_len.ensures.ok known.in_ok-bits_len.field-0 known.in_ok-bits_len.is in
+    let p8 = known.bits_len-2.ensures.ok known.in_ok-bits_len-2.field-0 known.in_ok-bits_len-2.is in
+    let s0 = known.sum-total.ensures.ok known.in_ok-total-2.field-0 known.in_ok-total-2.is in
+    let s1 = known.sum-total-2.ensures.ok known.in_ok-total-3.field-0 known.in_ok-total-3.is in
+    let s2 = known.sum-total-3.ensures.ok known.in_ok-total-4.field-0 known.in_ok-total-4.is in
+    let s3 = known.sum-total-4.ensures.ok known.in_ok-total-5.field-0 known.in_ok-total-5.is in
+    let s4 = known.sum-total-5.ensures.ok known.in_ok-total-6.field-0 known.in_ok-total-6.is in
+    let s5 = known.sum-total-6.ensures.ok known.in_ok-total-7.field-0 known.in_ok-total-7.is in
+    let s6 = known.sum-total-7.ensures.ok known.in_ok-total-8.field-0 known.in_ok-total-8.is in
+    let whole = tbs_length known.args.self.now in
+    record {
+      ok = λ _ is. absurd (cc is);
+      error = λ _ _. let over = known.sum-total-8.ensures.error known.in_err-total-9.field-0 known.in_err-total-9.is in
+        omega only (over, p0, p1, p2, p3, p4, p5, p6, p7, p8, s0, s1, s2, s3, s4, s5, s6, whole)
+    }
+
+pub impl-EncodeValue-for-TbsCertificate-a-value_len-returns {𝓁} : needs.impl-EncodeValue-for-TbsCertificate-a-value_len-returns-goal {𝓁}
+impl-EncodeValue-for-TbsCertificate-a-value_len-returns known =
+    let p0 = known.version_len-total.ensures.ok known.in_ok-total.field-0 known.in_ok-total.is in
+    let p1 = known.encoded_len.ensures.ok known.in_ok-encoded_len.field-0 known.in_ok-encoded_len.is in
+    let p2 = known.encoded_len-2.ensures.ok known.in_ok-encoded_len-2.field-0 known.in_ok-encoded_len-2.is in
+    let p3 = known.encoded_len-3.ensures.ok known.in_ok-encoded_len-3.field-0 known.in_ok-encoded_len-3.is in
+    let p4 = known.encoded_len-4.ensures.ok known.in_ok-encoded_len-4.field-0 known.in_ok-encoded_len-4.is in
+    let p5 = known.encoded_len-5.ensures.ok known.in_ok-encoded_len-5.field-0 known.in_ok-encoded_len-5.is in
+    let p6 = known.encoded_len-6.ensures.ok known.in_ok-encoded_len-6.field-0 known.in_ok-encoded_len-6.is in
+    let p7 = known.bits_len.ensures.ok known.in_ok-bits_len.field-0 known.in_ok-bits_len.is in
+    let p8 = known.bits_len-2.ensures.ok known.in_ok-bits_len-2.field-0 known.in_ok-bits_len-2.is in
+    let p9 = known.extensions_len.ensures.ok known.in_ok-extensions_len.field-0 known.in_ok-extensions_len.is in
+    let s0 = known.sum-total.ensures.ok known.in_ok-total-2.field-0 known.in_ok-total-2.is in
+    let s1 = known.sum-total-2.ensures.ok known.in_ok-total-3.field-0 known.in_ok-total-3.is in
+    let s2 = known.sum-total-3.ensures.ok known.in_ok-total-4.field-0 known.in_ok-total-4.is in
+    let s3 = known.sum-total-4.ensures.ok known.in_ok-total-5.field-0 known.in_ok-total-5.is in
+    let s4 = known.sum-total-5.ensures.ok known.in_ok-total-6.field-0 known.in_ok-total-6.is in
+    let s5 = known.sum-total-6.ensures.ok known.in_ok-total-7.field-0 known.in_ok-total-7.is in
+    let s6 = known.sum-total-7.ensures.ok known.in_ok-total-8.field-0 known.in_ok-total-8.is in
+    let s7 = known.sum-total-8.ensures.ok known.in_ok-total-9.field-0 known.in_ok-total-9.is in
+    let whole = tbs_length known.args.self.now in
+    record {
+      ok = λ it is. let last = known.sum.ensures.ok it is in omega only (last, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, s0, s1, s2, s3, s4, s5, s6, s7, whole);
+      error = λ e is. let over = known.sum.ensures.error e is in omega only (over, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, s0, s1, s2, s3, s4, s5, s6, s7, whole)
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_public_key_info {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_public_key_info-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_public_key_info known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        (known.decode-subject_public_key_info.ensures.missing known.in_err-subject_public_key_info.field-0 known.in_err-subject_public_key_info.is).1
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1)
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-issuer_unique_id {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-issuer_unique_id-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-issuer_unique_id known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        let c7 = known.decode-subject_public_key_info.ensures.only known.in_ok-subject_public_key_info.field-0 known.in_ok-subject_public_key_info.is
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1 in
+        (known.read_bits-issuer_unique_id.ensures.missing known.in_err-issuer_unique_id.field-0 known.in_err-issuer_unique_id.is).1
+          other.issuer_unique_id (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)) fits.0.7 (not_first other.subject_unique_id other.extensions) c7.1)
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_unique_id {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_unique_id-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-subject_unique_id known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        let c7 = known.decode-subject_public_key_info.ensures.only known.in_ok-subject_public_key_info.field-0 known.in_ok-subject_public_key_info.is
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1 in
+        let c8 = known.read_bits-issuer_unique_id.ensures.only known.in_ok-issuer_unique_id.field-0 known.in_ok-issuer_unique_id.is
+          other.issuer_unique_id (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)) fits.0.7 (not_first other.subject_unique_id other.extensions) c7.1 in
+        (known.read_bits-subject_unique_id.ensures.missing known.in_err-subject_unique_id.field-0 known.in_err-subject_unique_id.is).1
+          other.subject_unique_id (extensions_encoding other.extensions) fits.0.8 (not_second other.extensions) c8.1)
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-extensions {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-extensions-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-extensions known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        let c7 = known.decode-subject_public_key_info.ensures.only known.in_ok-subject_public_key_info.field-0 known.in_ok-subject_public_key_info.is
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1 in
+        let c8 = known.read_bits-issuer_unique_id.ensures.only known.in_ok-issuer_unique_id.field-0 known.in_ok-issuer_unique_id.is
+          other.issuer_unique_id (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)) fits.0.7 (not_first other.subject_unique_id other.extensions) c7.1 in
+        let c9 = known.read_bits-subject_unique_id.ensures.only known.in_ok-subject_unique_id.field-0 known.in_ok-subject_unique_id.is
+          other.subject_unique_id (extensions_encoding other.extensions) fits.0.8 (not_second other.extensions) c8.1 in
+        (known.read_extensions-extensions.ensures.missing known.in_err-extensions.field-0 known.in_err-extensions.is).1
+          other.extensions [] fits.0.9 (not_third) (c9.1 ∙ sym (append-nil _)))
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-finish {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns-in_err-finish known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        let c7 = known.decode-subject_public_key_info.ensures.only known.in_ok-subject_public_key_info.field-0 known.in_ok-subject_public_key_info.is
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1 in
+        let c8 = known.read_bits-issuer_unique_id.ensures.only known.in_ok-issuer_unique_id.field-0 known.in_ok-issuer_unique_id.is
+          other.issuer_unique_id (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)) fits.0.7 (not_first other.subject_unique_id other.extensions) c7.1 in
+        let c9 = known.read_bits-subject_unique_id.ensures.only known.in_ok-subject_unique_id.field-0 known.in_ok-subject_unique_id.is
+          other.subject_unique_id (extensions_encoding other.extensions) fits.0.8 (not_second other.extensions) c8.1 in
+        let c10 = known.read_extensions-extensions.ensures.only known.in_ok-extensions.field-0 known.in_ok-extensions.is
+          other.extensions [] fits.0.9 (not_third) (c9.1 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is c10.1)
+    }
+
+pub impl-Decode-a-for-TbsCertificate-a-decode-returns {𝓁} : needs.impl-Decode-a-for-TbsCertificate-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-TbsCertificate-a-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let v0 = known.in_ok-version.field-0 in
+    let a0 = known.read_version-version.ensures.found v0 known.in_ok-version.is in
+    let v1 = known.in_ok-serial_number.field-0 in
+    let a1 = known.decode-serial_number.ensures.found v1 known.in_ok-serial_number.is in
+    let v2 = known.in_ok-signature.field-0 in
+    let a2 = known.decode-signature.ensures.found v2 known.in_ok-signature.is in
+    let v3 = known.in_ok-issuer.field-0 in
+    let a3 = known.decode-issuer.ensures.found v3 known.in_ok-issuer.is in
+    let v4 = known.in_ok-validity.field-0 in
+    let a4 = known.decode-validity.ensures.found v4 known.in_ok-validity.is in
+    let v5 = known.in_ok-subject.field-0 in
+    let a5 = known.decode-subject.ensures.found v5 known.in_ok-subject.is in
+    let v6 = known.in_ok-subject_public_key_info.field-0 in
+    let a6 = known.decode-subject_public_key_info.ensures.found v6 known.in_ok-subject_public_key_info.is in
+    let v7 = known.in_ok-issuer_unique_id.field-0 in
+    let a7 = known.read_bits-issuer_unique_id.ensures.found v7 known.in_ok-issuer_unique_id.is in
+    let v8 = known.in_ok-subject_unique_id.field-0 in
+    let a8 = known.read_bits-subject_unique_id.ensures.found v8 known.in_ok-subject_unique_id.is in
+    let v9 = known.in_ok-extensions.field-0 in
+    let a9 = known.read_extensions-extensions.ensures.found v9 known.in_ok-extensions.is in
+    let inside : s ≡ version_encoding v0 ++ (serial_encoding v1 ++ (algorithm_encoding v2 ++ (name_encoding v3 ++ (validity_encoding v4 ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9))))))))) =
+      sym f0 ∙ a0.1 ∙ ap (λ r. version_encoding v0 ++ r) (a1.1 ∙ ap (λ r. serial_encoding v1 ++ r) (a2.1 ∙ ap (λ r. algorithm_encoding v2 ++ r) (a3.1 ∙ ap (λ r. name_encoding v3 ++ r) (a4.1 ∙ ap (λ r. validity_encoding v4 ++ r) (a5.1 ∙ ap (λ r. name_encoding v5 ++ r) (a6.1 ∙ ap (λ r. spki_encoding v6 ++ r) (a7.1 ∙ ap (λ r. bits_encoding 1 v7 ++ r) (a8.1 ∙ ap (λ r. bits_encoding 2 v8 ++ r) (a9.1 ∙ ap (λ r. extensions_encoding v9 ++ r) done ∙ append-nil (extensions_encoding v9)))))))))) in
+    record {
+      found = λ it is.
+        let i0 : it.version ≡ v0 = cc is in
+        let i1 : it.serial_number ≡ v1 = cc is in
+        let i2 : it.signature ≡ v2 = cc is in
+        let i3 : it.issuer ≡ v3 = cc is in
+        let i4 : it.validity ≡ v4 = cc is in
+        let i5 : it.subject ≡ v5 = cc is in
+        let i6 : it.subject_public_key_info ≡ v6 = cc is in
+        let i7 : it.issuer_unique_id ≡ v7 = cc is in
+        let i8 : it.subject_unique_id ≡ v8 = cc is in
+        let i9 : it.extensions ≡ v9 = cc is in
+        let whole : s ≡ tbs_content it =
+          inside
+          ∙ ap (λ x. version_encoding x ++ (serial_encoding v1 ++ (algorithm_encoding v2 ++ (name_encoding v3 ++ (validity_encoding v4 ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i0)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding x ++ (algorithm_encoding v2 ++ (name_encoding v3 ++ (validity_encoding v4 ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i1)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding x ++ (name_encoding v3 ++ (validity_encoding v4 ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i2)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding x ++ (validity_encoding v4 ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i3)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding x ++ (name_encoding v5 ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i4)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding it.validity ++ (name_encoding x ++ (spki_encoding v6 ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i5)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding it.validity ++ (name_encoding it.subject ++ (spki_encoding x ++ (bits_encoding 1 v7 ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i6)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding it.validity ++ (name_encoding it.subject ++ (spki_encoding it.subject_public_key_info ++ (bits_encoding 1 x ++ (bits_encoding 2 v8 ++ (extensions_encoding v9)))))))))) (sym i7)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding it.validity ++ (name_encoding it.subject ++ (spki_encoding it.subject_public_key_info ++ (bits_encoding 1 it.issuer_unique_id ++ (bits_encoding 2 x ++ (extensions_encoding v9)))))))))) (sym i8)
+          ∙ ap (λ x. version_encoding it.version ++ (serial_encoding it.serial_number ++ (algorithm_encoding it.signature ++ (name_encoding it.issuer ++ (validity_encoding it.validity ++ (name_encoding it.subject ++ (spki_encoding it.subject_public_key_info ++ (bits_encoding 1 it.issuer_unique_id ++ (bits_encoding 2 it.subject_unique_id ++ (extensions_encoding x)))))))))) (sym i9) in
+        ( ( ( subst (version_fits) (sym i0) a0.0, subst (serial_fits) (sym i1) a1.0, subst (algorithm_whole_fits) (sym i2) a2.0, subst (name_fits) (sym i3) a3.0, subst (validity_fits) (sym i4) a4.0, subst (name_fits) (sym i5) a5.0, subst (spki_whole_fits) (sym i6) a6.0, subst (bits_fits 1) (sym i7) a7.0, subst (bits_fits 2) (sym i8) a8.0, subst (extensions_fits) (sym i9) a9.0 )
+            , subst (λ x. length (tlv Sequence x) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ x. tlv Sequence x ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (tbs_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (tbs_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_version-version.ensures.only known.in_ok-version.field-0 known.in_ok-version.is
+          other.version (serial_encoding other.serial_number ++ (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))))) fits.0.0 (not_version other.serial_number _) c0 in
+        let c2 = known.decode-serial_number.ensures.only known.in_ok-serial_number.field-0 known.in_ok-serial_number.is
+          other.serial_number (algorithm_encoding other.signature ++ (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))))) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature (name_encoding other.issuer ++ (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))))) fits.0.2 c2.1 in
+        let c4 = known.decode-issuer.ensures.only known.in_ok-issuer.field-0 known.in_ok-issuer.is
+          other.issuer (validity_encoding other.validity ++ (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))))) fits.0.3 c3.1 in
+        let c5 = known.decode-validity.ensures.only known.in_ok-validity.field-0 known.in_ok-validity.is
+          other.validity (name_encoding other.subject ++ (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))))) fits.0.4 c4.1 in
+        let c6 = known.decode-subject.ensures.only known.in_ok-subject.field-0 known.in_ok-subject.is
+          other.subject (spki_encoding other.subject_public_key_info ++ (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)))) fits.0.5 c5.1 in
+        let c7 = known.decode-subject_public_key_info.ensures.only known.in_ok-subject_public_key_info.field-0 known.in_ok-subject_public_key_info.is
+          other.subject_public_key_info (bits_encoding 1 other.issuer_unique_id ++ (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions))) fits.0.6 c6.1 in
+        let c8 = known.read_bits-issuer_unique_id.ensures.only known.in_ok-issuer_unique_id.field-0 known.in_ok-issuer_unique_id.is
+          other.issuer_unique_id (bits_encoding 2 other.subject_unique_id ++ (extensions_encoding other.extensions)) fits.0.7 (not_first other.subject_unique_id other.extensions) c7.1 in
+        let c9 = known.read_bits-subject_unique_id.ensures.only known.in_ok-subject_unique_id.field-0 known.in_ok-subject_unique_id.is
+          other.subject_unique_id (extensions_encoding other.extensions) fits.0.8 (not_second other.extensions) c8.1 in
+        let c10 = known.read_extensions-extensions.ensures.only known.in_ok-extensions.field-0 known.in_ok-extensions.is
+          other.extensions [] fits.0.9 (not_third) (c9.1 ∙ sym (append-nil _)) in
+        let i0 : it.version ≡ v0 = cc is in
+        let i1 : it.serial_number ≡ v1 = cc is in
+        let i2 : it.signature ≡ v2 = cc is in
+        let i3 : it.issuer ≡ v3 = cc is in
+        let i4 : it.validity ≡ v4 = cc is in
+        let i5 : it.subject ≡ v5 = cc is in
+        let i6 : it.subject_public_key_info ≡ v6 = cc is in
+        let i7 : it.issuer_unique_id ≡ v7 = cc is in
+        let i8 : it.subject_unique_id ≡ v8 = cc is in
+        let i9 : it.extensions ≡ v9 = cc is in
+        (cc (i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, c1.0, c2.0, c3.0, c4.0, c5.0, c6.0, c7.0, c8.0, c9.0, c10.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+
+pub impl-Decode-a-for-Certificate-a-decode-returns-in_err-tbs_certificate {𝓁} : needs.impl-Decode-a-for-Certificate-a-decode-returns-in_err-tbs_certificate-goal {𝓁}
+impl-Decode-a-for-Certificate-a-decode-returns-in_err-tbs_certificate known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (certificate_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        (known.decode-tbs_certificate.ensures.missing known.in_err-tbs_certificate.field-0 known.in_err-tbs_certificate.is).1
+          other.tbs_certificate (algorithm_encoding other.signature_algorithm ++ (full_bits_encoding other.signature)) fits.0.0 c0)
+    }
+
+pub impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature_algorithm {𝓁} : needs.impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature_algorithm-goal {𝓁}
+impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature_algorithm known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (certificate_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.decode-tbs_certificate.ensures.only known.in_ok-tbs_certificate.field-0 known.in_ok-tbs_certificate.is
+          other.tbs_certificate (algorithm_encoding other.signature_algorithm ++ (full_bits_encoding other.signature)) fits.0.0 c0 in
+        (known.decode-signature_algorithm.ensures.missing known.in_err-signature_algorithm.field-0 known.in_err-signature_algorithm.is).1
+          other.signature_algorithm (full_bits_encoding other.signature) fits.0.1 c1.1)
+    }
+
+pub impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature {𝓁} : needs.impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature-goal {𝓁}
+impl-Decode-a-for-Certificate-a-decode-returns-in_err-signature known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (certificate_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.decode-tbs_certificate.ensures.only known.in_ok-tbs_certificate.field-0 known.in_ok-tbs_certificate.is
+          other.tbs_certificate (algorithm_encoding other.signature_algorithm ++ (full_bits_encoding other.signature)) fits.0.0 c0 in
+        let c2 = known.decode-signature_algorithm.ensures.only known.in_ok-signature_algorithm.field-0 known.in_ok-signature_algorithm.is
+          other.signature_algorithm (full_bits_encoding other.signature) fits.0.1 c1.1 in
+        (known.decode-signature.ensures.missing known.in_err-signature.field-0 known.in_err-signature.is).1
+          other.signature [] fits.0.2 (c2.1 ∙ sym (append-nil _)))
+    }
+
+pub impl-Decode-a-for-Certificate-a-decode-returns-in_err-finish {𝓁} : needs.impl-Decode-a-for-Certificate-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-Certificate-a-decode-returns-in_err-finish known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (certificate_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.decode-tbs_certificate.ensures.only known.in_ok-tbs_certificate.field-0 known.in_ok-tbs_certificate.is
+          other.tbs_certificate (algorithm_encoding other.signature_algorithm ++ (full_bits_encoding other.signature)) fits.0.0 c0 in
+        let c2 = known.decode-signature_algorithm.ensures.only known.in_ok-signature_algorithm.field-0 known.in_ok-signature_algorithm.is
+          other.signature_algorithm (full_bits_encoding other.signature) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature [] fits.0.2 (c2.1 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is c3.1)
+    }
+
+pub impl-Decode-a-for-Certificate-a-decode-returns {𝓁} : needs.impl-Decode-a-for-Certificate-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-Certificate-a-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let v0 = known.in_ok-tbs_certificate.field-0 in
+    let a0 = known.decode-tbs_certificate.ensures.found v0 known.in_ok-tbs_certificate.is in
+    let v1 = known.in_ok-signature_algorithm.field-0 in
+    let a1 = known.decode-signature_algorithm.ensures.found v1 known.in_ok-signature_algorithm.is in
+    let v2 = known.in_ok-signature.field-0 in
+    let a2 = known.decode-signature.ensures.found v2 known.in_ok-signature.is in
+    let inside : s ≡ tbs_encoding v0 ++ (algorithm_encoding v1 ++ (full_bits_encoding v2)) =
+      sym f0 ∙ a0.1 ∙ ap (λ r. tbs_encoding v0 ++ r) (a1.1 ∙ ap (λ r. algorithm_encoding v1 ++ r) (a2.1 ∙ ap (λ r. full_bits_encoding v2 ++ r) done ∙ append-nil (full_bits_encoding v2))) in
+    record {
+      found = λ it is.
+        let i0 : it.tbs_certificate ≡ v0 = cc is in
+        let i1 : it.signature_algorithm ≡ v1 = cc is in
+        let i2 : it.signature ≡ v2 = cc is in
+        let whole : s ≡ certificate_content it =
+          inside
+          ∙ ap (λ x. tbs_encoding x ++ (algorithm_encoding v1 ++ (full_bits_encoding v2))) (sym i0)
+          ∙ ap (λ x. tbs_encoding it.tbs_certificate ++ (algorithm_encoding x ++ (full_bits_encoding v2))) (sym i1)
+          ∙ ap (λ x. tbs_encoding it.tbs_certificate ++ (algorithm_encoding it.signature_algorithm ++ (full_bits_encoding x))) (sym i2) in
+        ( ( ( subst (tbs_fits) (sym i0) a0.0, subst (algorithm_whole_fits) (sym i1) a1.0, subst (full_bits_fits) (sym i2) a2.0 )
+            , subst (λ x. length (tlv Sequence x) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ x. tlv Sequence x ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (certificate_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (certificate_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.decode-tbs_certificate.ensures.only known.in_ok-tbs_certificate.field-0 known.in_ok-tbs_certificate.is
+          other.tbs_certificate (algorithm_encoding other.signature_algorithm ++ (full_bits_encoding other.signature)) fits.0.0 c0 in
+        let c2 = known.decode-signature_algorithm.ensures.only known.in_ok-signature_algorithm.field-0 known.in_ok-signature_algorithm.is
+          other.signature_algorithm (full_bits_encoding other.signature) fits.0.1 c1.1 in
+        let c3 = known.decode-signature.ensures.only known.in_ok-signature.field-0 known.in_ok-signature.is
+          other.signature [] fits.0.2 (c2.1 ∙ sym (append-nil _)) in
+        let i0 : it.tbs_certificate ≡ v0 = cc is in
+        let i1 : it.signature_algorithm ≡ v1 = cc is in
+        let i2 : it.signature ≡ v2 = cc is in
+        (cc (i0, i1, i2, c1.0, c2.0, c3.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+
+pub impl-EncodeValue-for-TbsCertificate-a-encode_value-returns {𝓁} : needs.impl-EncodeValue-for-TbsCertificate-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-TbsCertificate-a-encode_value-returns known =
+    let e = known.args.self.now in
+    let whole = tbs_length e in
+    let e0 = appended_exact known.write_version.result known.args.out.old known.borrow-write_version.new (version_encoding e.version) known.write_version.ensures.ok known.write_version.ensures.error
+      (omega only (known.requires, whole)) in
+    let b0 : known.borrow-write_version.new ≡ known.args.out.old ++ (version_encoding e.version) = e0 in
+    let e1 = appended known.encode.result known.borrow-write_version.new known.borrow-encode.new (serial_encoding e.serial_number) known.encode.ensures.ok known.encode.ensures.error
+      (omega only (known.requires, whole)) in
+    let b1 : known.borrow-encode.new ≡ known.args.out.old ++ ((version_encoding e.version) ++ (serial_encoding e.serial_number)) =
+      e1 ∙ ap (λ o. o ++ (serial_encoding e.serial_number)) b0 ∙ append_assoc known.args.out.old (version_encoding e.version) (serial_encoding e.serial_number) in
+    let e2 = appended known.encode-2.result known.borrow-encode.new known.borrow-encode-2.new (algorithm_encoding e.signature) known.encode-2.ensures.ok known.encode-2.ensures.error
+      (omega only (known.requires, whole)) in
+    let b2 : known.borrow-encode-2.new ≡ known.args.out.old ++ (((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) =
+      e2 ∙ ap (λ o. o ++ (algorithm_encoding e.signature)) b1 ∙ append_assoc known.args.out.old ((version_encoding e.version) ++ (serial_encoding e.serial_number)) (algorithm_encoding e.signature) in
+    let e3 = appended known.encode-3.result known.borrow-encode-2.new known.borrow-encode-3.new (name_encoding e.issuer) known.encode-3.ensures.ok known.encode-3.ensures.error
+      (omega only (known.requires, whole)) in
+    let b3 : known.borrow-encode-3.new ≡ known.args.out.old ++ ((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) =
+      e3 ∙ ap (λ o. o ++ (name_encoding e.issuer)) b2 ∙ append_assoc known.args.out.old (((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) (name_encoding e.issuer) in
+    let e4 = appended known.encode-4.result known.borrow-encode-3.new known.borrow-encode-4.new (validity_encoding e.validity) known.encode-4.ensures.ok known.encode-4.ensures.error
+      (omega only (known.requires, whole)) in
+    let b4 : known.borrow-encode-4.new ≡ known.args.out.old ++ (((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) =
+      e4 ∙ ap (λ o. o ++ (validity_encoding e.validity)) b3 ∙ append_assoc known.args.out.old ((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) (validity_encoding e.validity) in
+    let e5 = appended known.encode-5.result known.borrow-encode-4.new known.borrow-encode-5.new (name_encoding e.subject) known.encode-5.ensures.ok known.encode-5.ensures.error
+      (omega only (known.requires, whole)) in
+    let b5 : known.borrow-encode-5.new ≡ known.args.out.old ++ ((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) =
+      e5 ∙ ap (λ o. o ++ (name_encoding e.subject)) b4 ∙ append_assoc known.args.out.old (((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) (name_encoding e.subject) in
+    let e6 = appended known.encode-6.result known.borrow-encode-5.new known.borrow-encode-6.new (spki_encoding e.subject_public_key_info) known.encode-6.ensures.ok known.encode-6.ensures.error
+      (omega only (known.requires, whole)) in
+    let b6 : known.borrow-encode-6.new ≡ known.args.out.old ++ (((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) =
+      e6 ∙ ap (λ o. o ++ (spki_encoding e.subject_public_key_info)) b5 ∙ append_assoc known.args.out.old ((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) (spki_encoding e.subject_public_key_info) in
+    let e7 = appended_exact known.write_bits.result known.borrow-encode-6.new known.borrow-write_bits.new (bits_encoding 1 e.issuer_unique_id) known.write_bits.ensures.ok known.write_bits.ensures.error
+      (omega only (known.requires, whole)) in
+    let b7 : known.borrow-write_bits.new ≡ known.args.out.old ++ ((((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) ++ (bits_encoding 1 e.issuer_unique_id)) =
+      e7 ∙ ap (λ o. o ++ (bits_encoding 1 e.issuer_unique_id)) b6 ∙ append_assoc known.args.out.old (((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) (bits_encoding 1 e.issuer_unique_id) in
+    let e8 = appended_exact known.write_bits-2.result known.borrow-write_bits.new known.borrow-write_bits-2.new (bits_encoding 2 e.subject_unique_id) known.write_bits-2.ensures.ok known.write_bits-2.ensures.error
+      (omega only (known.requires, whole)) in
+    let b8 : known.borrow-write_bits-2.new ≡ known.args.out.old ++ (((((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) ++ (bits_encoding 1 e.issuer_unique_id)) ++ (bits_encoding 2 e.subject_unique_id)) =
+      e8 ∙ ap (λ o. o ++ (bits_encoding 2 e.subject_unique_id)) b7 ∙ append_assoc known.args.out.old ((((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) ++ (bits_encoding 1 e.issuer_unique_id)) (bits_encoding 2 e.subject_unique_id) in
+    let e9 = appended_exact known.write_extensions.result known.borrow-write_bits-2.new known.args.out.new (extensions_encoding e.extensions) known.write_extensions.ensures.ok known.write_extensions.ensures.error
+      (omega only (known.requires, whole)) in
+    let b9 : known.args.out.new ≡ known.args.out.old ++ ((((((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) ++ (bits_encoding 1 e.issuer_unique_id)) ++ (bits_encoding 2 e.subject_unique_id)) ++ (extensions_encoding e.extensions)) =
+      e9 ∙ ap (λ o. o ++ (extensions_encoding e.extensions)) b8 ∙ append_assoc known.args.out.old (((((((((version_encoding e.version) ++ (serial_encoding e.serial_number)) ++ (algorithm_encoding e.signature)) ++ (name_encoding e.issuer)) ++ (validity_encoding e.validity)) ++ (name_encoding e.subject)) ++ (spki_encoding e.subject_public_key_info)) ++ (bits_encoding 1 e.issuer_unique_id)) ++ (bits_encoding 2 e.subject_unique_id)) (extensions_encoding e.extensions) in
+    b9 ∙ ap (λ x. known.args.out.old ++ x) (simp (append_assoc) refl)
+
+pub impl-EncodeValue-for-Certificate-a-encode_value-returns {𝓁} : needs.impl-EncodeValue-for-Certificate-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-Certificate-a-encode_value-returns known =
+    let e = known.args.self.now in
+    let whole = certificate_length e in
+    let e0 = appended known.encode.result known.args.out.old known.borrow-encode.new (tbs_encoding e.tbs_certificate) known.encode.ensures.ok known.encode.ensures.error
+      (omega only (known.requires, whole)) in
+    let b0 : known.borrow-encode.new ≡ known.args.out.old ++ (tbs_encoding e.tbs_certificate) = e0 in
+    let e1 = appended known.encode-2.result known.borrow-encode.new known.borrow-encode-2.new (algorithm_encoding e.signature_algorithm) known.encode-2.ensures.ok known.encode-2.ensures.error
+      (omega only (known.requires, whole)) in
+    let b1 : known.borrow-encode-2.new ≡ known.args.out.old ++ ((tbs_encoding e.tbs_certificate) ++ (algorithm_encoding e.signature_algorithm)) =
+      e1 ∙ ap (λ o. o ++ (algorithm_encoding e.signature_algorithm)) b0 ∙ append_assoc known.args.out.old (tbs_encoding e.tbs_certificate) (algorithm_encoding e.signature_algorithm) in
+    let e2 = appended known.encode-3.result known.borrow-encode-2.new known.args.out.new (full_bits_encoding e.signature) known.encode-3.ensures.ok known.encode-3.ensures.error
+      (omega only (known.requires, whole)) in
+    let b2 : known.args.out.new ≡ known.args.out.old ++ (((tbs_encoding e.tbs_certificate) ++ (algorithm_encoding e.signature_algorithm)) ++ (full_bits_encoding e.signature)) =
+      e2 ∙ ap (λ o. o ++ (full_bits_encoding e.signature)) b1 ∙ append_assoc known.args.out.old ((tbs_encoding e.tbs_certificate) ++ (algorithm_encoding e.signature_algorithm)) (full_bits_encoding e.signature) in
+    b2 ∙ ap (λ x. known.args.out.old ++ x) (simp (append_assoc) refl)
+
+pub impl-Decode-a-for-BasicConstraints-decode-returns-in_err-path_len_constraint {𝓁} : needs.impl-Decode-a-for-BasicConstraints-decode-returns-in_err-path_len_constraint-goal {𝓁}
+impl-Decode-a-for-BasicConstraints-decode-returns-in_err-path_len_constraint known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (basic_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_default_false-ca.ensures.only known.in_ok-ca.field-0 known.in_ok-ca.is
+          other.ca (small_encoding other.path_len_constraint) fits.0.0 (not_ca other.path_len_constraint) c0 in
+        (known.read_small-path_len_constraint.ensures.missing known.in_err-path_len_constraint.field-0 known.in_err-path_len_constraint.is).1
+          other.path_len_constraint [] fits.0.1 (not_small) (c1.1 ∙ sym (append-nil _)))
+    }
+
+pub impl-Decode-a-for-BasicConstraints-decode-returns-in_err-finish {𝓁} : needs.impl-Decode-a-for-BasicConstraints-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-BasicConstraints-decode-returns-in_err-finish known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (basic_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_default_false-ca.ensures.only known.in_ok-ca.field-0 known.in_ok-ca.is
+          other.ca (small_encoding other.path_len_constraint) fits.0.0 (not_ca other.path_len_constraint) c0 in
+        let c2 = known.read_small-path_len_constraint.ensures.only known.in_ok-path_len_constraint.field-0 known.in_ok-path_len_constraint.is
+          other.path_len_constraint [] fits.0.1 (not_small) (c1.1 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is c2.1)
+    }
+
+pub impl-EncodeValue-for-BasicConstraints-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-BasicConstraints-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-BasicConstraints-encode_value-returns known =
+    let e = known.args.self.now in
+    let size = length-append (critical_encoding e.ca) (small_encoding e.path_len_constraint) in
+    let e1 = appended_exact known.write_small.result known.borrow-write_critical.new known.args.out.new
+      (small_encoding e.path_len_constraint) known.write_small.ensures.ok known.write_small.ensures.error
+      (omega only (known.requires, size)) in
+    e1 ∙ ap (λ o. o ++ small_encoding e.path_len_constraint) known.write_critical.ensures.value
+      ∙ append_assoc known.args.out.old (critical_encoding e.ca) (small_encoding e.path_len_constraint)
+

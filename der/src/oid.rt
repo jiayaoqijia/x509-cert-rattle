@@ -1,0 +1,229 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! OBJECT IDENTIFIER, as the bytes of its content
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// The most bytes an object identifier takes, as in the crate
+pub const MAX_SIZE: usize = 39;
+
+/// An object identifier. A contract sees the bytes of its content.
+#[derive(Clone, Drop)]
+pub struct ObjectIdentifier {
+    bytes: Vec<u8>,
+}
+
+impl Model for ObjectIdentifier {
+    ghost Value = { List ℕ };
+    ghost ObjectIdentifier = { λ bytes. bytes };
+}
+
+/// Whether the bytes after the first are arcs in groups of seven bits, each without a leading empty group and of
+/// 32 bits at most
+fn arcs_ok(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.arcs_ok 0 true bytes.now }
+{
+    let mut value: u64 = 0;
+    let mut start = true;
+    for &b in bytes {
+        if start && b == 0x80 {
+            return false;
+        }
+        value = value * 128 + (b % 128) as u64;
+        if value >= 1 << 32 {
+            return false;
+        }
+        if b < 0x80 {
+            value = 0;
+            start = true;
+        } else {
+            start = false;
+        }
+    }
+    start
+}
+
+/// Whether the bytes are the content of an object identifier
+pub(crate) fn oid_ok(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.oid_ok bytes.now }
+{
+    if bytes.len() == 0 || bytes[0] > 119 || bytes.len() - 1 > 38 {
+        return false;
+    }
+    arcs_ok(&bytes[1..])
+}
+
+impl ObjectIdentifier {
+    /// The object identifier with this content, if it is valid
+    pub fn from_bytes(bytes: &[u8]) -> Result<ObjectIdentifier>
+        ensures ok { (it : _) → result ≡ Ok it → (it ≡ bytes.now) × (specs.oid_ok bytes.now ≡ true) }
+        ensures error { (error : _) → result ≡ Err error → specs.oid_ok bytes.now ≡ false }
+    {
+        if !oid_ok(bytes) {
+            return Err(Error::new(ErrorKind::OidMalformed));
+        }
+        Ok(ObjectIdentifier { bytes: bytes.to_vec() })
+    }
+
+    /// The object identifier with these arcs, as in `1.2.840.113549`. Only tested; what comes out is valid.
+    pub fn new(text: &str) -> Result<ObjectIdentifier>
+        ensures ok { (it : _) → result ≡ Ok it → specs.oid_ok it ≡ true }
+    {
+        let bytes = text.as_bytes();
+        let mut arcs: Vec<u64> = Vec::new();
+        let mut value: u64 = 0;
+        let mut digits: usize = 0;
+        for &b in bytes {
+            if b == b'.' {
+                if digits == 0 {
+                    return Err(Error::new(ErrorKind::OidMalformed));
+                }
+                arcs.push(value);
+                value = 0;
+                digits = 0;
+            } else if b >= b'0' && b <= b'9' {
+                if value > 0xFFFF_FFFF {
+                    return Err(Error::new(ErrorKind::OidMalformed));
+                }
+                value = value * 10 + (b - b'0') as u64;
+                digits += 1;
+            } else {
+                return Err(Error::new(ErrorKind::OidMalformed));
+            }
+        }
+        if digits == 0 {
+            return Err(Error::new(ErrorKind::OidMalformed));
+        }
+        arcs.push(value);
+        if arcs.len() < 2 || arcs[0] > 2 || arcs[1] > 39 {
+            return Err(Error::new(ErrorKind::OidMalformed));
+        }
+        let mut out: Vec<u8> = Vec::new();
+        out.push((arcs[0] * 40 + arcs[1]) as u8);
+        let mut i: usize = 2;
+        while i < arcs.len() {
+            let arc = arcs[i];
+            if arc > 0xFFFF_FFFF {
+                return Err(Error::new(ErrorKind::OidMalformed));
+            }
+            crate::tag::write_base128(arc as u32, &mut out);
+            i += 1;
+        }
+        ObjectIdentifier::from_bytes(&out)
+    }
+
+    #[inline]
+    fn make(bytes: &[u8]) -> ObjectIdentifier
+        ensures { result ≡ bytes.now }
+    {
+        ObjectIdentifier { bytes: bytes.to_vec() }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+
+    /// The arcs. Only tested.
+    pub fn arcs(&self) -> Vec<u32> {
+        let mut arcs: Vec<u32> = Vec::new();
+        if self.bytes.len() == 0 {
+            return arcs;
+        }
+        let first = self.bytes[0];
+        let top = if first < 40 { 0 } else if first < 80 { 1 } else { 2 };
+        arcs.push(top as u32);
+        arcs.push((first - 40 * top) as u32);
+        let mut value: u64 = 0;
+        let mut i: usize = 1;
+        while i < self.bytes.len() {
+            let b = self.bytes[i];
+            value = (value * 128 + (b % 128) as u64) % (1 << 32);
+            if b < 0x80 {
+                arcs.push(value as u32);
+                value = 0;
+            }
+            i += 1;
+        }
+        arcs
+    }
+
+    /// Whether two object identifiers are the same
+    pub fn same(&self, other: &ObjectIdentifier) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ other.now) }
+    {
+        self.as_bytes() == other.as_bytes()
+    }
+}
+
+impl EncodeValue for ObjectIdentifier {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl FixedTag for ObjectIdentifier {
+    ghost the_tag = { types.ObjectIdentifier };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::ObjectIdentifier
+    }
+}
+
+impl<'a> DecodeValue<'a> for ObjectIdentifier {
+    ghost fits = { λ it. specs.oid_ok it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<ObjectIdentifier> {
+        if !oid_ok(content) {
+            return Err(Error::new(ErrorKind::OidMalformed));
+        }
+        Ok(ObjectIdentifier::make(content))
+    }
+}
+
+impl crate::encode::Encode for ObjectIdentifier {
+    ghost encoding = { specs.fixed_encoding types.ObjectIdentifier specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for ObjectIdentifier {
+    ghost fits = { specs.Fixed_fits types.ObjectIdentifier specs.bytes_content (λ it. specs.oid_ok it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.ObjectIdentifier (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<ObjectIdentifier> {
+        crate::decode::decode_fixed(reader)
+    }
+}

@@ -1,0 +1,95 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be read, and how
+
+use crate::encode::{Encode, EncodeValue, FixedTag};
+use crate::error::Result;
+use crate::reader::SliceReader;
+use crate::reading;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs use Fixed_fits, None_fits, Only, Reads, fixed_encoding, tlv };
+
+/// A type whose content DER can read, when the tag and the length are known
+pub trait DecodeValue<'a>: EncodeValue + Drop {
+    /// Which values the type has
+    ghost fits: { Self → Type 0 };
+    /// No two values have the same content.
+    ghost unique: {
+        (a b : Self) → fits a → fits b → Self-EncodeValue.content a ≡ Self-EncodeValue.content b → a ≡ b
+    };
+
+    /// The value whose content is exactly these bytes
+    fn decode_value(content: &'a [u8]) -> Result<Self>
+        ensures found { (it : _) → result ≡ Ok it → fits it × (content.now ≡ Self-EncodeValue.content it) }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → fits it → content.now ≢ Self-EncodeValue.content it
+        };
+}
+
+/// A type whose values DER can read
+pub trait Decode<'a>: Encode + Drop {
+    /// Which values the type has
+    ghost fits: { Self → Type 0 };
+    /// Each such value can be written.
+    ghost small: { (it : Self) → fits it → length (Self-Encode.encoding it) < 2 ^ 32 };
+    /// Each encoding has a byte at least.
+    ghost some: { (it : Self) → fits it → 0 < length (Self-Encode.encoding it) };
+
+    /// Reads the value that comes first, and moves the reader past it. After an error, the reader is as before.
+    fn decode(reader: &mut SliceReader<'a>) -> Result<Self>
+        ensures found { (it : _) → result ≡ Ok it → Reads Self-Encode.encoding fits reader.old it reader.new }
+        ensures only { (it : _) → result ≡ Ok it → Only Self-Encode.encoding fits reader.old it reader.new }
+        ensures missing {
+            (error : _) → result ≡ Err error →
+            (reader.new ≡ reader.old) × None_fits Self-Encode.encoding fits reader.old
+        };
+
+    /// The value whose encoding is exactly these bytes
+    final fn from_der(bytes: &'a [u8]) -> Result<Self>
+        ensures found { (it : _) → result ≡ Ok it → Self-Decode.fits it × (bytes.now ≡ Self-Encode.encoding it) }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Decode.fits other → bytes.now ≡ Self-Encode.encoding other → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Decode.fits it → bytes.now ≢ Self-Encode.encoding it
+        }
+    {
+        let mut reader = SliceReader::new(bytes)?;
+        let value = Self::decode(&mut reader)?;
+        reader.finish()?;
+        Ok(value)
+    }
+}
+
+/// `decode` of a type with a fixed tag
+pub fn decode_fixed<'a, T: DecodeValue<'a> + FixedTag>(reader: &mut SliceReader<'a>) -> Result<T>
+    ensures found {
+        (it : _) → result ≡ Ok it →
+        Reads (fixed_encoding T-FixedTag.the_tag T-EncodeValue.content)
+          (Fixed_fits T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits) reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it →
+        Only (fixed_encoding T-FixedTag.the_tag T-EncodeValue.content)
+          (Fixed_fits T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits) reader.old it reader.new
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error →
+        (reader.new ≡ reader.old)
+        × None_fits (fixed_encoding T-FixedTag.the_tag T-EncodeValue.content)
+            (Fixed_fits T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits) reader.old
+    }
+{
+    let input = reader.remaining();
+    let tag = T::tag();
+    match reading::tlv_of(input, tag) {
+        Some((content, rest)) => {
+            let value = T::decode_value(content)?;
+            reader.skip_to(rest);
+            Ok(value)
+        }
+        None => Err(reading::tlv_error(input, tag)),
+    }
+}

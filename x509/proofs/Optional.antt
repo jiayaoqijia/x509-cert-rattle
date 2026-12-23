@@ -1,0 +1,102 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The optional fields of a certificate: each is there exactly when the input starts with its tag.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Optional ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true, inl, inr
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use Maybe, None_fits, bit_string_content, bit_string_fits, context_tag, explicit_encoding,
+    identifier, implicit_encoding, tlv
+from Rattle.der.specs.Lemmas.Lengths use tlv_parts
+from Rattle.der.types use BitString, Tag
+from Rattle.x509.specs use
+    NotStart, bits_encoding, bits_fits, extension_list_encoding, extension_list_fits,
+    extensions_encoding, extensions_fits, u8_encoding, u8_fits, version_encoding, version_fits
+from Rattle.x509.types use Extension, V1, V2, V3, Version
+from native.List use drop
+from std.List use List, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub is_none_some : (o : Option ℕ) (b : Bool) → b ≡ elim o [ Some _ ↦ false | None ↦ true ] → b ≡ false →
+    (n : ℕ) × (o ≡ Some n)
+is_none_some (Some n) b e f = (n, refl)
+is_none_some None b e f = absurd (cc (e, f))
+
+pub is_none_none : (o : Option ℕ) (b : Bool) → b ≡ elim o [ Some _ ↦ false | None ↦ true ] → b ≡ true → o ≡ None
+is_none_none (Some n) b e t = absurd (cc (e, t))
+is_none_none None b e t = refl
+
+-- ---- Version
+
+pub version_absent : (old : List ℕ) → NotStart (context_tag true 0) old → (other : Version) (rest : List ℕ) →
+    old ≡ version_encoding other ++ rest → (V1 ≡ other) × (old ≡ rest)
+version_absent old apart V1 rest same = (refl, same)
+version_absent old apart V2 rest same = absurd (apart _ (same ∙ tlv_parts (context_tag true 0) (u8_encoding 1) rest))
+version_absent old apart V3 rest same = absurd (apart _ (same ∙ tlv_parts (context_tag true 0) (u8_encoding 2) rest))
+
+pub version_error : (old d : List ℕ) → old ≡ identifier (context_tag true 0) ++ d →
+    None_fits (explicit_encoding 0 u8_encoding) u8_fits old → (other : Version) (rest : List ℕ) → version_fits other →
+    NotStart (context_tag true 0) rest → old ≡ version_encoding other ++ rest → ⊥
+version_error old d start none V1 rest fits apart same = apart d (sym same ∙ start)
+version_error old d start none V2 rest fits apart same = none 1 rest fits same
+version_error old d start none V3 rest fits apart same = none 2 rest fits same
+
+-- ---- Unique identifiers
+
+pub bits_absent : (number : ℕ) (old : List ℕ) → NotStart (context_tag false number) old →
+    (other : Option (ℕ × List ℕ)) (rest : List ℕ) → old ≡ bits_encoding number other ++ rest →
+    (None ≡ other) × (old ≡ rest)
+bits_absent number old apart None rest same = (refl, same)
+bits_absent number old apart (Some b) rest same =
+    absurd (apart _ (same ∙ tlv_parts (context_tag false number) (bit_string_content b) rest))
+
+-- ---- Extensions
+
+pub extensions_error : (old d : List ℕ) → old ≡ identifier (context_tag true 3) ++ d →
+    None_fits (explicit_encoding 3 extension_list_encoding) extension_list_fits old →
+    (other : Option (List Extension)) (rest : List ℕ) → extensions_fits other → NotStart (context_tag true 3) rest →
+    old ≡ extensions_encoding other ++ rest → ⊥
+extensions_error old d start none None rest fits apart same = apart d (sym same ∙ start)
+extensions_error old d start none (Some x) rest fits apart same = none x rest fits same
+
+-- ---- Answers
+
+pub read_version-returns-then-is_none-clause-only {𝓁} : needs.read_version-returns-then-is_none-clause-only-goal {𝓁}
+read_version-returns-then-is_none-clause-only known it is other rest fits after same =
+    let none = is_none_none known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let apart : NotStart (context_tag true 0) known.args.reader.old = λ x e.
+      known.starts.ensures.missing none x (known.remaining.ensures.value ∙ e
+        ∙ ap (λ t. identifier t ++ x) (sym known.context_tag.ensures.value)) in
+    let r = version_absent known.args.reader.old apart other rest same in
+    (cc (is, r.0), known.end-reader ∙ r.1)
+
+pub read_version-returns-in_err-decode_explicit-clause-missing {𝓁} :
+    needs.read_version-returns-in_err-decode_explicit-clause-missing-goal {𝓁}
+read_version-returns-in_err-decode_explicit-clause-missing known _ _ =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0
+      ∙ ap (λ t. identifier t ++ drop n.0 known.remaining.result.now) known.context_tag.ensures.value in
+    let m = known.decode_explicit.ensures.missing known.in_err-decode_explicit.field-0 known.in_err-decode_explicit.is in
+    (known.end-reader, λ other rest fits apart same. version_error known.args.reader.old _ start m.1 other rest fits apart same)
+
+pub read_bits-returns-then-is_none-clause-only {𝓁} : needs.read_bits-returns-then-is_none-clause-only-goal {𝓁}
+read_bits-returns-then-is_none-clause-only known it is other rest fits after same =
+    let none = is_none_none known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let apart : NotStart (context_tag false known.args.number) known.args.reader.old = λ x e.
+      known.starts.ensures.missing none x (known.remaining.ensures.value ∙ e
+        ∙ ap (λ t. identifier t ++ x) (sym known.context_tag.ensures.value)) in
+    let r = bits_absent known.args.number known.args.reader.old apart other rest same in
+    (cc (is, r.0), known.end-reader ∙ r.1)
+
+pub read_extensions-returns-in_err-decode_explicit-clause-missing {𝓁} :
+    needs.read_extensions-returns-in_err-decode_explicit-clause-missing-goal {𝓁}
+read_extensions-returns-in_err-decode_explicit-clause-missing known _ _ =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0
+      ∙ ap (λ t. identifier t ++ drop n.0 known.remaining.result.now) known.context_tag.ensures.value in
+    let m = known.decode_explicit.ensures.missing known.in_err-decode_explicit.field-0 known.in_err-decode_explicit.is in
+    (m.0, λ other rest fits apart same. extensions_error known.args.reader.old _ start m.1 other rest fits apart same)

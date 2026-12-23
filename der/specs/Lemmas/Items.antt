@@ -1,0 +1,202 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows for lists of values that are read one by one, and for SET OF, whose encodings are in order
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.der.specs.Items use Each, Forced, None_fits, Only, all_of
+from Rattle.der.specs.Encoding use bytes_le, sorted
+from native.List use drop, get_elem?, length, length-append, take, take-append-drop, take_left
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, map, map-append, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use inl, inr
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- At the start nothing is read.
+pub forced-start : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) →
+    Forced encoding fits items [] items
+forced-start encoding fits items others each same = (others , refl , same)
+
+-- ---- The items of a list, one after the other
+
+pub all_of-append : {A : Type 0} (encoding : A → List ℕ) (xs ys : List A) →
+    all_of encoding (xs ++ ys) ≡ all_of encoding xs ++ all_of encoding ys
+all_of-append _ [] _ = refl
+all_of-append encoding (x ∷ xs) ys =
+    ap (λ it. encoding x ++ it) (all_of-append encoding xs ys)
+    ∙ sym (append_assoc (encoding x) (all_of encoding xs) (all_of encoding ys))
+
+pub all_of-push : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (x : A) →
+    all_of encoding (xs ++ [ x ]) ≡ all_of encoding xs ++ encoding x
+all_of-push encoding xs x =
+    all_of-append encoding xs [ x ] ∙ ap (λ it. all_of encoding xs ++ it) (append-nil (encoding x))
+
+pub each-push : {A : Type 0} (fits : A → Type 0) (xs : List A) (x : A) → Each fits xs → fits x → Each fits (xs ++ [ x ])
+each-push fits [] x _ last zero it is = subst fits (some-injective x it is) last
+each-push fits [] x _ _ (suc index) it is = absurd (none-ne-some it is)
+each-push fits (y ∷ ys) x each _ zero it is = each 0 it is
+each-push fits (y ∷ ys) x each last (suc index) it is =
+    each-push fits ys x (λ index it. each (suc index) it) last index it is
+
+-- The item after `xs`
+each-next : {A : Type 0} (fits : A → Type 0) (xs : List A) (y : A) (ys : List A) → Each fits (xs ++ y ∷ ys) → fits y
+each-next fits [] y ys each = each 0 y refl
+each-next fits (x ∷ xs) y ys each = each-next fits xs y ys (λ index it. each (suc index) it)
+
+-- ---- One more item, or none, of a list that is being read
+
+mod _ {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) (values : List A) (left : List ℕ)
+    (forced : Forced encoding fits items values left) where
+
+  pub forced-push : (value : A) (after : List ℕ) → 0 < length left → Only encoding fits left value after →
+      Forced encoding fits items (values ++ [ value ]) after
+  forced-push value after some_left only others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more →
+          (more : List A) × (others ≡ (values ++ [ value ]) ++ more) × (after ≡ all_of encoding more)
+      go [] _ nothing = absurd (omega only (some_left, ap length nothing))
+      go (next ∷ more) shape rest =
+          let both = only next (all_of encoding more) (each-next fits values next more (subst (Each fits) shape each)) rest in
+          ( more
+          , shape ∙ sym (append_assoc values [ value ] more ∙ ap (λ it. values ++ it ∷ more) both.0)
+          , both.1 )
+
+  pub forced-stuck : 0 < length left → None_fits encoding fits left →
+      (others : List A) → Each fits others → ¬ (items ≡ all_of encoding others)
+  forced-stuck some_left refused others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more → ⊥
+      go [] _ nothing = omega only (some_left, ap length nothing)
+      go (next ∷ more) shape rest =
+          refused next (all_of encoding more) (each-next fits values next more (subst (Each fits) shape each)) rest
+
+  pub forced-end : ((it : A) → fits it → 0 < length (encoding it)) → length left ≡ 0 →
+      (others : List A) → Each fits others → items ≡ all_of encoding others → values ≡ others
+  forced-end nonempty nothing others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more → values ≡ others
+      go [] shape _ = sym (shape ∙ append-nil values)
+      go (next ∷ more) shape rest =
+          absurd (omega only (nothing, ap length rest, length-append (encoding next) (all_of encoding more),
+            nonempty next (each-next fits values next more (subst (Each fits) shape each))))
+
+
+pub all_of-split : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (i : ℕ) →
+    all_of encoding xs ≡ all_of encoding (take i xs) ++ all_of encoding (drop i xs)
+all_of-split encoding xs i =
+    ap (all_of encoding) (sym (take-append-drop i xs)) ∙ all_of-append encoding (take i xs) (drop i xs)
+
+pub all_of-take_next : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (i : ℕ) (x : A) →
+    get_elem? xs i ≡ some x → all_of encoding (take (i + 1) xs) ≡ all_of encoding (take i xs) ++ encoding x
+all_of-take_next encoding xs i x found = ap (all_of encoding) (take_next xs i found) ∙ all_of-push encoding (take i xs) x
+
+pub all_of-take_le : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (i : ℕ) →
+    length (all_of encoding (take i xs)) ≤ length (all_of encoding xs)
+all_of-take_le encoding xs i =
+    omega only (ap length (all_of-split encoding xs i),
+      length-append (all_of encoding (take i xs)) (all_of encoding (drop i xs)))
+
+-- ---- SET OF
+
+-- One more encoding at the end of a list
+pub sorted-push : (xs : List (List ℕ)) (a b : List ℕ) →
+    sorted ((xs ++ [ a ]) ++ [ b ]) ≡ (sorted (xs ++ [ a ]) && bytes_le a b)
+sorted-push [] a b = grind only
+sorted-push (x ∷ []) a b = grind only
+sorted-push (x ∷ y ∷ rest) a b = grind only (sorted-push (y ∷ rest) a b)
+
+-- Two encodings next to each other in a sorted list are in order.
+pub sorted-pair : (xs : List (List ℕ)) (a b : List ℕ) (rest : List (List ℕ)) →
+    sorted ((xs ++ [ a ]) ++ b ∷ rest) ≡ true → bytes_le a b ≡ true
+sorted-pair [] a b rest whole = grind only (whole)
+sorted-pair (x ∷ []) a b rest whole = grind only (whole)
+sorted-pair (x ∷ y ∷ more) a b rest whole = sorted-pair (y ∷ more) a b rest (grind only (whole))
+
+-- What a reader read: the bytes from where it was to where it is
+pub take_front : (x y : List ℕ) → take (length (x ++ y) - length y) (x ++ y) ≡ x
+take_front x y =
+    let size : length (x ++ y) - length y ≡ length x = omega only (length-append x y) in
+    ap (λ n. take n (x ++ y)) size ∙ take_left x y
+
+-- The encodings of the values read so far, and of one more
+pub sorted-more : {A : Type 0} (encoding : A → List ℕ) (values : List A) (value : A) →
+    sorted (map encoding values) ≡ true →
+    ((values ≡ []) ⊎ ((front : List A) × (last : A) × (values ≡ front ++ [ last ])
+      × (bytes_le (encoding last) (encoding value) ≡ true))) →
+    sorted (map encoding (values ++ [ value ])) ≡ true
+sorted-more encoding values value _ (inl empty) = ap (λ v. sorted (map encoding (v ++ [ value ]))) empty
+sorted-more encoding values value before (inr more) =
+    let front = more.0 in
+    let last = more.1 in
+    let split : map encoding (values ++ [ value ]) ≡ (map encoding front ++ [ encoding last ]) ++ [ encoding value ] =
+      ap (λ v. map encoding (v ++ [ value ])) more.2
+      ∙ map-append encoding (front ++ [ last ]) [ value ]
+      ∙ ap (λ l. l ++ [ encoding value ]) (map-append encoding front [ last ]) in
+    let was : sorted (map encoding front ++ [ encoding last ]) ≡ true =
+      sym (ap (λ v. sorted (map encoding v)) more.2 ∙ ap sorted (map-append encoding front [ last ])) ∙ before in
+    ap sorted split ∙ sorted-push (map encoding front) (encoding last) (encoding value)
+    ∙ ap (λ b. b && bytes_le (encoding last) (encoding value)) was ∙ ap (λ b. true && b) more.3
+
+pub and_left : (p q : Bool) → (p && q) ≡ true → p ≡ true
+and_left true _ _ = refl
+and_left false _ off = off
+
+pub and_right : (p q : Bool) → (p && q) ≡ true → q ≡ true
+and_right true _ on = on
+and_right false q off = absurd (cc (off))
+
+pub not_true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not_true true refused = absurd (refused refl)
+not_true false _ = refl
+
+-- Two values next to each other in a list whose encodings are in order
+pub sorted-at : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (j : ℕ) (a b : A) →
+    get_elem? xs j ≡ some a → get_elem? xs (suc j) ≡ some b → sorted (map encoding xs) ≡ true →
+    bytes_le (encoding a) (encoding b) ≡ true
+sorted-at encoding [] j a b at_a _ _ = absurd (none-ne-some a at_a)
+sorted-at encoding (x ∷ []) zero a b _ at_b _ = absurd (none-ne-some b at_b)
+sorted-at encoding (x ∷ []) (suc j) a b at_a _ _ = absurd (none-ne-some a at_a)
+sorted-at encoding (x ∷ y ∷ rest) zero a b at_a at_b whole =
+    let first = and_left (bytes_le (encoding x) (encoding y)) (sorted (map encoding (y ∷ rest))) whole in
+    subst (λ v. bytes_le (encoding v) (encoding b) ≡ true) (some-injective x a at_a)
+      (subst (λ v. bytes_le (encoding x) (encoding v) ≡ true) (some-injective y b at_b) first)
+sorted-at encoding (x ∷ y ∷ rest) (suc j) a b at_a at_b whole =
+    sorted-at encoding (y ∷ rest) j a b at_a at_b
+      (and_right (bytes_le (encoding x) (encoding y)) (sorted (map encoding (y ∷ rest))) whole)
+
+-- A value read after `last` whose encoding comes before: no sorted list of values has these bytes.
+mod _ {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) (values : List A) (left : List ℕ)
+    (forced : Forced encoding fits items values left) where
+
+  pub forced-unsorted : 0 < length left → (front : List A) (last : A) → values ≡ front ++ [ last ] →
+      (value : A) (after : List ℕ) → Only encoding fits left value after →
+      bytes_le (encoding last) (encoding value) ≡ false →
+      (others : List A) → Each fits others → sorted (map encoding others) ≡ true → ¬ (items ≡ all_of encoding others)
+  forced-unsorted some_left front last split value after only unordered others each ordered same =
+      go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more → ⊥
+      go [] _ nothing = omega only (some_left, ap length nothing)
+      go (next ∷ more) shape rest =
+          let both = only next (all_of encoding more) (each-next fits values next more (subst (Each fits) shape each)) rest in
+          let whole : map encoding others ≡ (map encoding front ++ [ encoding last ]) ++ encoding next ∷ map encoding more =
+            ap (map encoding) (shape ∙ ap (λ v. v ++ next ∷ more) split)
+            ∙ map-append encoding (front ++ [ last ]) (next ∷ more)
+            ∙ ap (λ l. l ++ encoding next ∷ map encoding more) (map-append encoding front [ last ]) in
+          let pair = sorted-pair (map encoding front) (encoding last) (encoding next) (map encoding more)
+            (sym (ap sorted whole) ∙ ordered) in
+          let flip : bytes_le (encoding last) (encoding value) ≡ true =
+            ap (λ v. bytes_le (encoding last) (encoding v)) both.0 ∙ pair in
+          cc (flip, unordered)

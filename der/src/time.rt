@@ -1,0 +1,412 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! UTCTime and GeneralizedTime, with seconds, without fractions, in the zone Z
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// A date and time from 1970 to 9999, in UTC
+#[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
+pub struct DateTime {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minutes: u8,
+    seconds: u8,
+}
+
+/// Whether a year has a 29th of February
+#[inline]
+fn leap(year: u16) -> bool
+    ensures { result ≡ specs.leap year }
+{
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// How many days a month has
+#[inline]
+fn days_in(year: u16, month: u8) -> u8
+    ensures { result ≡ specs.days_in year month }
+{
+    if month == 2 {
+        if leap(year) { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// Whether these make a date and time from 1970 to 9999
+fn date_ok(year: u16, month: u8, day: u8, hour: u8, minutes: u8, seconds: u8) -> bool
+    ensures { result ≡ specs.date_ok year month day hour minutes seconds }
+{
+    1970 <= year && year <= 9999 && 1 <= month && month <= 12 && 1 <= day && day <= days_in(year, month)
+        && hour <= 23 && minutes <= 59 && seconds <= 59
+}
+
+impl DateTime {
+    /// The date and time, if it is one from 1970 to 9999
+    pub fn new(year: u16, month: u8, day: u8, hour: u8, minutes: u8, seconds: u8) -> Result<DateTime>
+        ensures ok {
+            (it : _) → result ≡ Ok it → specs.date_ok year month day hour minutes seconds ≡ true
+        }
+        ensures error {
+            (error : _) → result ≡ Err error → specs.date_ok year month day hour minutes seconds ≡ false
+        }
+    {
+        if !date_ok(year, month, day, hour, minutes, seconds) {
+            return Err(Error::new(ErrorKind::DateTime));
+        }
+        Ok(DateTime { year, month, day, hour, minutes, seconds })
+    }
+
+    pub fn year(&self) -> u16 {
+        self.year
+    }
+
+    pub fn month(&self) -> u8 {
+        self.month
+    }
+
+    pub fn day(&self) -> u8 {
+        self.day
+    }
+
+    pub fn hour(&self) -> u8 {
+        self.hour
+    }
+
+    pub fn minutes(&self) -> u8 {
+        self.minutes
+    }
+
+    pub fn seconds(&self) -> u8 {
+        self.seconds
+    }
+}
+
+/// Whether a byte is a digit
+#[inline]
+fn digit(b: u8) -> bool
+    ensures { result ≡ specs.digit b }
+{
+    0x30 <= b && b <= 0x39
+}
+
+/// The number of two digits
+#[inline]
+fn two(hi: u8, lo: u8) -> u8
+    requires { (specs.digit hi ≡ true) × (specs.digit lo ≡ true) }
+    ensures { result ≡ specs.two hi lo }
+{
+    (hi - 0x30) * 10 + (lo - 0x30)
+}
+
+/// Whether the bytes are the content of a UTCTime: YYMMDDHHMMSSZ
+pub(crate) fn utc_ok(b: &[u8]) -> bool
+    ensures { result ≡ specs.utc_ok b.now }
+{
+    if b.len() != 13 {
+        return false;
+    }
+    if !(digit(b[0]) && digit(b[1]) && digit(b[2]) && digit(b[3]) && digit(b[4]) && digit(b[5]) && digit(b[6])
+        && digit(b[7]) && digit(b[8]) && digit(b[9]) && digit(b[10]) && digit(b[11]) && b[12] == 0x5A)
+    {
+        return false;
+    }
+    let yy = two(b[0], b[1]) as u16;
+    let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
+    date_ok(year, two(b[2], b[3]), two(b[4], b[5]), two(b[6], b[7]), two(b[8], b[9]), two(b[10], b[11]))
+}
+
+/// Whether the bytes are the content of a GeneralizedTime: YYYYMMDDHHMMSSZ
+pub(crate) fn generalized_ok(b: &[u8]) -> bool
+    ensures { result ≡ specs.generalized_ok b.now }
+{
+    if b.len() != 15 {
+        return false;
+    }
+    if !(digit(b[0]) && digit(b[1]) && digit(b[2]) && digit(b[3]) && digit(b[4]) && digit(b[5]) && digit(b[6])
+        && digit(b[7]) && digit(b[8]) && digit(b[9]) && digit(b[10]) && digit(b[11]) && digit(b[12])
+        && digit(b[13]) && b[14] == 0x5A)
+    {
+        return false;
+    }
+    let year = two(b[0], b[1]) as u16 * 100 + two(b[2], b[3]) as u16;
+    date_ok(year, two(b[4], b[5]), two(b[6], b[7]), two(b[8], b[9]), two(b[10], b[11]), two(b[12], b[13]))
+}
+
+/// Why the bytes aren't a time, as the crate says it. Only tested.
+fn time_error(b: &[u8], tag: Tag, size: usize) -> Error {
+    // The crate says DateTime only when the last two digits of a GeneralizedTime's year aren't digits.
+    if size == 15 && b.len() == 15 && b[14] == 0x5A && digit(b[0]) && digit(b[1]) && !(digit(b[2]) && digit(b[3])) {
+        return Error::new(ErrorKind::DateTime);
+    }
+    Error::new(ErrorKind::Value { tag })
+}
+
+/// Writes two digits.
+fn push_two(out: &mut Vec<u8>, n: u8) {
+    out.push(b'0' + (n / 10) % 10);
+    out.push(b'0' + n % 10);
+}
+
+/// A UTCTime. A contract sees the bytes of its content.
+#[derive(Clone, Drop)]
+pub struct UtcTime {
+    bytes: Vec<u8>,
+}
+
+impl Model for UtcTime {
+    ghost Value = { List ℕ };
+    ghost UtcTime = { λ bytes. bytes };
+}
+
+impl UtcTime {
+    /// The time, if its year is from 1970 to 2049. Only tested; what comes out is valid.
+    pub fn from_date_time(time: DateTime) -> Result<UtcTime>
+        ensures ok { (it : _) → result ≡ Ok it → specs.utc_ok it ≡ true }
+    {
+        if time.year < 1970 || time.year > 2049 {
+            return Err(Error::new(ErrorKind::DateTime));
+        }
+        let mut out: Vec<u8> = Vec::new();
+        push_two(&mut out, (time.year % 100) as u8);
+        push_two(&mut out, time.month);
+        push_two(&mut out, time.day);
+        push_two(&mut out, time.hour);
+        push_two(&mut out, time.minutes);
+        push_two(&mut out, time.seconds);
+        out.push(b'Z');
+        if !utc_ok(&out) {
+            return Err(Error::new(ErrorKind::DateTime));
+        }
+        Ok(UtcTime { bytes: out })
+    }
+
+    /// The date and time. Only tested.
+    pub fn to_date_time(&self) -> DateTime {
+        let b = &self.bytes;
+        if b.len() != 13 || !utc_ok(b) {
+            return DateTime { year: 1970, month: 1, day: 1, hour: 0, minutes: 0, seconds: 0 };
+        }
+        let yy = two(b[0], b[1]) as u16;
+        let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
+        DateTime {
+            year,
+            month: two(b[2], b[3]),
+            day: two(b[4], b[5]),
+            hour: two(b[6], b[7]),
+            minutes: two(b[8], b[9]),
+            seconds: two(b[10], b[11]),
+        }
+    }
+
+    #[inline]
+    fn make(bytes: &[u8]) -> UtcTime
+        ensures { result ≡ bytes.now }
+    {
+        UtcTime { bytes: bytes.to_vec() }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+}
+
+/// A GeneralizedTime. A contract sees the bytes of its content.
+#[derive(Clone, Drop)]
+pub struct GeneralizedTime {
+    bytes: Vec<u8>,
+}
+
+impl Model for GeneralizedTime {
+    ghost Value = { List ℕ };
+    ghost GeneralizedTime = { λ bytes. bytes };
+}
+
+impl GeneralizedTime {
+    /// The time. Only tested; what comes out is valid.
+    pub fn from_date_time(time: DateTime) -> Result<GeneralizedTime>
+        ensures ok { (it : _) → result ≡ Ok it → specs.generalized_ok it ≡ true }
+    {
+        let mut out: Vec<u8> = Vec::new();
+        push_two(&mut out, ((time.year / 100) % 100) as u8);
+        push_two(&mut out, (time.year % 100) as u8);
+        push_two(&mut out, time.month);
+        push_two(&mut out, time.day);
+        push_two(&mut out, time.hour);
+        push_two(&mut out, time.minutes);
+        push_two(&mut out, time.seconds);
+        out.push(b'Z');
+        if !generalized_ok(&out) {
+            return Err(Error::new(ErrorKind::DateTime));
+        }
+        Ok(GeneralizedTime { bytes: out })
+    }
+
+    /// The date and time. Only tested.
+    pub fn to_date_time(&self) -> DateTime {
+        let b = &self.bytes;
+        if b.len() != 15 || !generalized_ok(b) {
+            return DateTime { year: 1970, month: 1, day: 1, hour: 0, minutes: 0, seconds: 0 };
+        }
+        DateTime {
+            year: two(b[0], b[1]) as u16 * 100 + two(b[2], b[3]) as u16,
+            month: two(b[4], b[5]),
+            day: two(b[6], b[7]),
+            hour: two(b[8], b[9]),
+            minutes: two(b[10], b[11]),
+            seconds: two(b[12], b[13]),
+        }
+    }
+
+    #[inline]
+    fn make(bytes: &[u8]) -> GeneralizedTime
+        ensures { result ≡ bytes.now }
+    {
+        GeneralizedTime { bytes: bytes.to_vec() }
+    }
+
+    /// The bytes of the content
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+}
+
+impl EncodeValue for UtcTime {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl FixedTag for UtcTime {
+    ghost the_tag = { types.UtcTime };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::UtcTime
+    }
+}
+
+impl<'a> DecodeValue<'a> for UtcTime {
+    ghost fits = { λ it. specs.utc_ok it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<UtcTime> {
+        if !utc_ok(content) {
+            return Err(time_error(content, Tag::UtcTime, 13));
+        }
+        Ok(UtcTime::make(content))
+    }
+}
+
+impl crate::encode::Encode for UtcTime {
+    ghost encoding = { specs.fixed_encoding types.UtcTime specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for UtcTime {
+    ghost fits = { specs.Fixed_fits types.UtcTime specs.bytes_content (λ it. specs.utc_ok it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.UtcTime (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<UtcTime> {
+        crate::decode::decode_fixed(reader)
+    }
+}
+
+impl EncodeValue for GeneralizedTime {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.as_bytes())
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl FixedTag for GeneralizedTime {
+    ghost the_tag = { types.GeneralizedTime };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::GeneralizedTime
+    }
+}
+
+impl<'a> DecodeValue<'a> for GeneralizedTime {
+    ghost fits = { λ it. specs.generalized_ok it ≡ true };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<GeneralizedTime> {
+        if !generalized_ok(content) {
+            return Err(time_error(content, Tag::GeneralizedTime, 15));
+        }
+        Ok(GeneralizedTime::make(content))
+    }
+}
+
+impl crate::encode::Encode for GeneralizedTime {
+    ghost encoding = { specs.fixed_encoding types.GeneralizedTime specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for GeneralizedTime {
+    ghost fits = { specs.Fixed_fits types.GeneralizedTime specs.bytes_content (λ it. specs.generalized_ok it ≡ true) };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.GeneralizedTime (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<GeneralizedTime> {
+        crate::decode::decode_fixed(reader)
+    }
+}

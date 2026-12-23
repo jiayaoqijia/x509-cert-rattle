@@ -1,0 +1,144 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.der.crate.given use
+    length-read-given, length-write_length-given, strings-all_ia5-given, strings-all_printable-given,
+    tag-long_number-given, tag-write_base128-given,
+    oid-arcs_ok-given, oid-impl-ObjectIdentifier-new-given, oid-impl-ObjectIdentifier-arcs-given, integer-of_digits-given,
+    sequence-items_len-given, tag-long_error-given, sequence-encode_items-given, sequence-decode_items-given, sequence-bytes_le-given,
+    sequence-decode_set_items-given, sequence-impl-SetOfVec-T-from_sorted-given
+from Rattle.der.specs use Each, Forced, all_of, bytes_le, sorted, all_ia5, all_printable, arcs_ok, base128, length_bytes, long_go, long_of, numbered_rest, septets
+from native.List use drop, length, take
+from std.List use [], map, ◌++◌
+from std.Logic use ◌⊎◌
+from native.List use get_elem?
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use Some, true, ⊤, ◌∷◌
+
+abbrev pub tag-write_base128 {𝓁} : tag-write_base128-given {𝓁, _}
+tag-write_base128 = record {
+  loop-left = λ now.
+    (now.out.old ++ septets now.left now.number ≡ now.args.out.old ++ base128 now.number) × (now.left ≤ 5);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub tag-long_number {𝓁} : tag-long_number-given {𝓁, _}
+tag-long_number = record {
+  loop-i = λ now.
+    (long_go (6 - now.i) now.number now.i (drop now.i now.input.now) ≡ long_of now.input.now)
+    × (1 ≤ now.i) × (now.i ≤ 6);
+  loop-i-measure = λ now. 6 - now.i;
+}
+
+abbrev pub length-write_length {𝓁} : length-write_length-given {𝓁, _}
+length-write_length = record {
+  loop-left = λ now.
+    (now.out.old ++ big_endian now.left now.size ≡ now.args.out.old ++ length_bytes now.size) × (now.left ≤ 4);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub length-read {𝓁} : length-read-given {𝓁, _}
+length-read = record {
+  loop-i = λ now. (now.size ≡ of_big_endian (take now.i (drop 1 now.input.now))) × (now.i ≤ now.digits);
+  loop-i-measure = λ now. now.digits - now.i;
+}
+
+abbrev pub strings-all_printable {𝓁} : strings-all_printable-given {𝓁, _}
+strings-all_printable = record {
+  loop-b = λ now. all_printable now.bytes.now ≡ all_printable now.b-iterator;
+}
+
+abbrev pub strings-all_ia5 {𝓁} : strings-all_ia5-given {𝓁, _}
+strings-all_ia5 = record {
+  loop-b = λ now. all_ia5 now.bytes.now ≡ all_ia5 now.b-iterator;
+}
+
+abbrev pub oid-arcs_ok {𝓁} : oid-arcs_ok-given {𝓁, _}
+oid-arcs_ok = record {
+  loop-b = λ now. (arcs_ok now.value now.start now.b-iterator ≡ arcs_ok 0 true now.bytes.now) × (now.value < 2 ^ 32);
+}
+
+abbrev pub oid-impl-ObjectIdentifier-new {𝓁} : oid-impl-ObjectIdentifier-new-given {𝓁, _}
+oid-impl-ObjectIdentifier-new = record {
+  loop-b = λ now. (now.value < 2 ^ 36) × (now.digits + length now.b-iterator ≤ length now.bytes.now);
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.arcs - now.i;
+}
+
+abbrev pub oid-impl-ObjectIdentifier-arcs {𝓁} : oid-impl-ObjectIdentifier-arcs-given {𝓁, _}
+oid-impl-ObjectIdentifier-arcs = record {
+  loop-i = λ now. now.value < 2 ^ 32;
+  loop-i-measure = λ now. length now.self - now.i;
+}
+
+
+abbrev pub integer-of_digits {𝓁} : integer-of_digits-given {𝓁, _}
+integer-of_digits = record {
+  loop-i = λ now. (now.number ≡ of_big_endian (take now.i now.digits.now)) × (now.i ≤ length now.digits.now);
+  loop-i-measure = λ now. length now.digits - now.i;
+}
+
+abbrev pub sequence-items_len {𝓁} : (g : _) → sequence-items_len-given {𝓁, _} g
+sequence-items_len g = record {
+  loop-i = λ now.
+    (now.total ≡ length (all_of g.T-Encode.encoding (take now.i now.items.now))) × (now.total < 2 ^ 32)
+    × (now.i ≤ length now.items.now);
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub sequence-encode_items {𝓁} : (g : _) → sequence-encode_items-given {𝓁, _} g
+sequence-encode_items g = record {
+  loop-i = λ now.
+    (now.out.old ≡ now.args.out.old ++ all_of g.T-Encode.encoding (take now.i now.items.now))
+    × (now.i ≤ length now.items.now);
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub sequence-decode_items {𝓁} : (g : _) → sequence-decode_items-given {𝓁, _} g
+sequence-decode_items g = record {
+  loop-reader = λ now.
+    (now.content.now ≡ all_of g.T-Encode.encoding now.items ++ now.reader)
+    × Each g.T-Decode.fits now.items
+    × Forced g.T-Encode.encoding g.T-Decode.fits now.content.now now.items now.reader;
+  loop-reader-measure = λ now. length now.reader;
+}
+
+abbrev pub sequence-bytes_le {𝓁} : sequence-bytes_le-given {𝓁, _}
+sequence-bytes_le = record {
+  loop-i = λ now.
+    (bytes_le (drop now.i now.a.now) (drop now.i now.b.now) ≡ bytes_le now.a.now now.b.now)
+    × (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub sequence-decode_set_items {𝓁} : (g : _) → sequence-decode_set_items-given {𝓁, _} g
+sequence-decode_set_items g = record {
+  loop-reader = λ now.
+    (now.content.now ≡ all_of g.T-Encode.encoding now.items ++ now.reader)
+    × Each g.T-Decode.fits now.items
+    × Forced g.T-Encode.encoding g.T-Decode.fits now.content.now now.items now.reader
+    × (sorted (map g.T-Encode.encoding now.items) ≡ true)
+    × ((now.items ≡ []) ⊎ ((front : _) × (last : _) × (now.items ≡ front ++ [ last ])
+        × (now.previous.now ≡ g.T-Encode.encoding last)));
+  loop-reader-measure = λ now. length now.reader;
+}
+
+abbrev pub sequence-impl-SetOfVec-T-from_sorted {𝓁} : (g : _) → sequence-impl-SetOfVec-T-from_sorted-given {𝓁, _} g
+sequence-impl-SetOfVec-T-from_sorted g = record {
+  loop-i = λ now.
+    (sorted (map g.T-Encode.encoding (take now.i now.items)) ≡ true)
+    × ((now.i ≡ 0) ⊎ ((x : _) × (get_elem? now.items (now.i - 1) ≡ Some x) × (now.previous ≡ g.T-Encode.encoding x)))
+    × (now.i ≤ length now.items);
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub tag-long_error {𝓁} : tag-long_error-given {𝓁, _}
+tag-long_error = record {
+  loop-i = λ now. (now.number ≤ 2 ^ 32 - 128) × (now.i ≤ 5);
+  loop-i-measure = λ now. 5 - now.i;
+}

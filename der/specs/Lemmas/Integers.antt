@@ -1,0 +1,112 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the content of an INTEGER from 0 on looks like, and that it gives the number back
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.der.specs.Encoding use needs_zero, shortest, unsigned
+from Rattle.der.specs.Lemmas.Numbers use shortest_first, shortest_of, shortest_read
+from Rattle.der.specs.Lemmas.Bytes use AreBytes, number_below
+from native.Nat use pow-le-pow_right
+from RattleGenerated.Prelude use inl, inr
+from native.Bool use eqb, leb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub unsigned_zero : unsigned 0 ≡ [ 0 ]
+unsigned_zero = refl
+
+-- The three shapes of the content
+pub unsigned_view : (n : ℕ) → n < 2 ^ 256 →
+    ((n ≡ 0) × (unsigned n ≡ [ 0 ]))
+    ⊎ ((first : ℕ) × (others : List ℕ) × (0 < n) × (shortest n ≡ first ∷ others) × (0x80 ≤ first)
+        × (unsigned n ≡ 0 ∷ first ∷ others))
+    ⊎ ((first : ℕ) × (others : List ℕ) × (0 < n) × (shortest n ≡ first ∷ others) × (0 < first) × (first < 0x80)
+        × (unsigned n ≡ first ∷ others))
+unsigned_view n small =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega only in
+    elim cases [
+        inl none ↦ inl (none , ap unsigned none)
+      | inr positive ↦
+          let begins = shortest_first n positive small in
+          let first = begins.0 in
+          let others = begins.1 in
+          let needs : needs_zero n ≡ (eqb n 0 || leb 0x80 first) =
+            ap (λ s. eqb n 0 || leb 0x80 (get_or s 0 0)) begins.3 in
+          let high : (0x80 ≤ first) ⊎ (first < 0x80) = omega only in
+          elim high [
+              inl large ↦
+                let yes : needs_zero n ≡ true = needs ∙ grind only (positive, large) in
+                inr (inl (first , others , positive , begins.3 , large ,
+                  ap (λ b. cond b (0 ∷ shortest n) (shortest n)) yes ∙ ap (λ s. 0 ∷ s) begins.3))
+            | inr low ↦
+                let no : needs_zero n ≡ false = needs ∙ grind only (positive, low) in
+                inr (inr (first , others , positive , begins.3 , begins.2 , low ,
+                  ap (λ b. cond b (0 ∷ shortest n) (shortest n)) no ∙ begins.3))
+          ]
+    ]
+
+of_zero_front : (xs : List ℕ) → of_big_endian (0 ∷ xs) ≡ of_big_endian xs
+of_zero_front xs = grind only
+
+-- The content gives the number back.
+pub unsigned_read : (n : ℕ) → n < 2 ^ 256 → of_big_endian (unsigned n) ≡ n
+unsigned_read n small =
+    elim (unsigned_view n small) [
+        inl zero_case ↦ ap of_big_endian zero_case.1 ∙ sym zero_case.0
+      | inr more ↦ elim more [
+          inl padded ↦
+            ap of_big_endian padded.5 ∙ of_zero_front (padded.0 ∷ padded.1)
+            ∙ ap of_big_endian (sym padded.3) ∙ shortest_read n small
+        | inr plain ↦ ap of_big_endian plain.6 ∙ ap of_big_endian (sym plain.3) ∙ shortest_read n small
+        ]
+    ]
+
+pub unsigned_unique : (a b : ℕ) → a < 2 ^ 256 → b < 2 ^ 256 → unsigned a ≡ unsigned b → a ≡ b
+unsigned_unique a b small_a small_b same =
+    sym (unsigned_read a small_a) ∙ ap of_big_endian same ∙ unsigned_read b small_b
+
+-- Bytes without a zero in front are the shortest bytes of their number.
+pub digits_back : (first : ℕ) (rest : List ℕ) → AreBytes (first ∷ rest) → 0 < first → length rest < 32 →
+    (shortest (of_big_endian (first ∷ rest)) ≡ first ∷ rest) × (of_big_endian (first ∷ rest) < 2 ^ 256)
+digits_back first rest each positive few =
+    ( shortest_of first rest each positive few
+    , omega only (number_below (first ∷ rest) each,
+        pow-le-pow_right {n = 256} (omega only) {i = length (first ∷ rest)} {j = 32} (omega only (few))) )
+
+shortest_zero : shortest 0 ≡ []
+shortest_zero = refl
+
+pub padded_back : (first : ℕ) (rest : List ℕ) → AreBytes (first ∷ rest) → 0x80 ≤ first → length rest < 32 →
+    unsigned (of_big_endian (first ∷ rest)) ≡ 0 ∷ first ∷ rest
+padded_back first rest each large few =
+    let n = of_big_endian (first ∷ rest) in
+    let back = digits_back first rest each (omega only (large)) few in
+    elim (unsigned_view n back.1) [
+        inl zero_case ↦ absurd (cc (sym back.0 ∙ ap shortest zero_case.0 ∙ shortest_zero))
+      | inr more ↦ elim more [
+          inl padded ↦ padded.5 ∙ ap (λ s. 0 ∷ s) (sym padded.3 ∙ back.0)
+        | inr plain ↦
+            let equal : plain.0 ≡ first = cc (sym plain.3 ∙ back.0) in
+            absurd (omega only (equal, plain.5, large))
+        ]
+    ]
+
+pub plain_back : (first : ℕ) (rest : List ℕ) → AreBytes (first ∷ rest) → 0 < first → first < 0x80 → length rest < 32 →
+    unsigned (of_big_endian (first ∷ rest)) ≡ first ∷ rest
+plain_back first rest each positive low few =
+    let n = of_big_endian (first ∷ rest) in
+    let back = digits_back first rest each positive few in
+    elim (unsigned_view n back.1) [
+        inl zero_case ↦ absurd (cc (sym back.0 ∙ ap shortest zero_case.0 ∙ shortest_zero))
+      | inr more ↦ elim more [
+          inl padded ↦
+            let equal : padded.0 ≡ first = cc (sym padded.3 ∙ back.0) in
+            absurd (omega only (equal, padded.4, low))
+        | inr plain ↦ plain.6 ∙ sym plain.3 ∙ back.0
+        ]
+    ]

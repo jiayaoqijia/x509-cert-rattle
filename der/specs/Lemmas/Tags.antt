@@ -1,0 +1,277 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The identifier of each tag that the code can hold is read back as that tag, and what follows it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.der.types use
+    Application, BitString, BmpString, Boolean, ContextSpecific, Enumerated, GeneralString, GeneralizedTime, Ia5String,
+    Integer, Null, NumericString, ObjectIdentifier, OctetString, PrintableString, Private, Real, RelativeOid, Sequence,
+    Set, Tag, TagNumber, TeletexString, UtcTime, Utf8String, VideotexString, VisibleString
+from Rattle.der.specs.Encoding use ValidTag, base128, groups, identifier, numbered, numbered_rest, septets
+from Rattle.der.specs.Reading use from_first, long_go, long_of, long_then, make_tag, numbered_of, tag_of, universal_tag
+from RattleGenerated.Prelude use None, Option, Some, inl, inr
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop_left, length
+from native.Nat use
+    div-add-mod', div-div-eq-div-mul, div-eq_of_lt, div-le_self, div-lt_iff_lt-mul, div-one, le-div_iff_mul-le, pow-add,
+    pow-le-pow_right
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub length-septets : (count n : ℕ) → length (septets count n) ≡ count
+length-septets zero _ = refl
+length-septets (suc count) n = ap suc (length-septets count n)
+
+-- One more group of seven bits
+step_value : (n c : ℕ) → n / 2 ^ (7 * suc c) * 128 + n / 2 ^ (7 * c) % 128 ≡ n / 2 ^ (7 * c)
+step_value n c =
+    let p = 2 ^ (7 * c) in
+    let exponent : 7 * suc c ≡ 7 * c + 7 = omega only in
+    let power : 2 ^ (7 * suc c) ≡ p * 128 = ap (λ k. 2 ^ k) exponent ∙ pow-add 2 (7 * c) 7 in
+    let split : n / 2 ^ (7 * suc c) ≡ n / p / 128 = ap (λ d. n / d) power ∙ sym (div-div-eq-div-mul n p 128) in
+    omega only (split, div-add-mod' (n / p) 128)
+
+-- A step of reading a group that has more after it
+go_step : (left number count byte : ℕ) (rest : List ℕ) → (eqb count 1 && eqb byte 0x80) ≡ false →
+    leb (2 ^ 25) number ≡ false → ltb byte 0x80 ≡ false →
+    long_go (suc left) number count (byte ∷ rest) ≡ long_go left (number * 128 + byte % 128) (count + 1) rest
+go_step left number count byte rest first big more = grind_qf (first, big, more)
+
+-- The step that reads the last group
+go_last : (left number count byte : ℕ) (rest : List ℕ) → (eqb count 1 && eqb byte 0x80) ≡ false →
+    leb (2 ^ 25) number ≡ false → ltb byte 0x80 ≡ true → ltb (number * 128 + byte % 128) 31 ≡ false →
+    long_go (suc left) number count (byte ∷ rest) ≡ Some (number * 128 + byte % 128 , count + 1)
+go_last left number count byte rest first big last enough = grind_qf (first, big, last, enough)
+
+-- Reading the last `c` groups of `n`, with the groups before them read
+pub read_groups : (c left count n : ℕ) (rest : List ℕ) → 1 ≤ c → c ≤ suc left → n < 2 ^ 32 → 31 ≤ n → 1 ≤ count →
+    (count ≡ 1 → (2 ^ (7 * (c - 1)) ≤ n) × (n < 2 ^ (7 * c))) →
+    long_go (suc left) (n / 2 ^ (7 * c)) count (septets c n ++ rest) ≡ Some (n , count + c)
+read_groups zero _ _ _ _ positive _ _ _ _ _ = absurd (omega only (positive))
+read_groups (suc zero) left count n rest _ _ small large _ _ =
+    let byte = n / 2 ^ (7 * 0) % 128 + cond (eqb 0 0) 0 128 in
+    let byte_is : byte ≡ n % 128 = omega only (div-one n) in
+    let value : n / 2 ^ (7 * 1) * 128 + byte % 128 ≡ n = omega only (byte_is, div-add-mod' n 128) in
+    go_last left (n / 2 ^ (7 * 1)) count byte rest (grind only (byte_is)) (grind only (small))
+      (grind only (byte_is)) (grind only (value, large))
+    ∙ ap (λ v. Some (v , count + 1)) value
+read_groups (suc (suc c)) zero _ _ _ _ most _ _ _ _ = absurd (omega only (most))
+read_groups (suc (suc c)) (suc left) count n rest _ most small large counted first =
+    let group = n / 2 ^ (7 * suc c) % 128 in
+    let marked : eqb (suc c) 0 ≡ false = grind only in
+    let byte = group + cond (eqb (suc c) 0) 0 128 in
+    let byte_is : byte ≡ group + 128 = ap (λ b. group + cond b 0 128) marked in
+    let acc = n / 2 ^ (7 * suc (suc c)) in
+    let acc_small : acc < 2 ^ 25 =
+      let exponent : 7 * suc (suc c) ≡ 7 + 7 * suc c = omega only in
+      let power : 2 ^ (7 * suc (suc c)) ≡ 2 ^ 7 * 2 ^ (7 * suc c) =
+        ap (λ k. 2 ^ k) exponent ∙ pow-add 2 7 (7 * suc c) in
+      let split : acc ≡ n / 2 ^ 7 / 2 ^ (7 * suc c) =
+        ap (λ d. n / d) power ∙ sym (div-div-eq-div-mul n (2 ^ 7) (2 ^ (7 * suc c))) in
+      let below : acc ≤ n / 2 ^ 7 = omega only (split, div-le_self (n / 2 ^ 7) (2 ^ (7 * suc c))) in
+      omega only (below, small) in
+    let not_first : (eqb count 1 && eqb byte 0x80) ≡ false =
+      let cases : (count ≡ 1) ⊎ (2 ≤ count) = omega only (counted) in
+      elim cases [
+          inl one ↦
+            let bounds = first one in
+            let p = 2 ^ (7 * suc c) in
+            let positive : 0 < p = pow-le-pow_right {n = 2} (omega only) {i = 0} {j = 7 * suc c} (omega only) in
+            let low : p ≤ n = subst (λ k. 2 ^ (7 * k) ≤ n) {x = suc (suc c) - 1} {y = suc c} (omega only) bounds.0 in
+            let exponent : 7 * suc (suc c) ≡ 7 * suc c + 7 = omega only in
+            let power : 2 ^ (7 * suc (suc c)) ≡ p * 128 = ap (λ k. 2 ^ k) exponent ∙ pow-add 2 (7 * suc c) 7 in
+            let high : n < 128 * p = omega only (bounds.1, power) in
+            let some_group : 1 ≤ n / p = (le-div_iff_mul-le positive).1 (omega only (low)) in
+            let few : n / p < 128 = (div-lt_iff_lt-mul positive).1 (omega only (high)) in
+            let big_byte : 129 ≤ byte = omega only (byte_is, some_group, few) in
+            grind only (big_byte)
+        | inr two ↦ grind only (two)
+      ] in
+    let next : acc * 128 + byte % 128 ≡ n / 2 ^ (7 * suc c) =
+      omega only (byte_is, step_value n (suc c)) in
+    go_step (suc left) acc count byte (septets (suc c) n ++ rest) not_first (grind only (acc_small))
+      (grind only (byte_is))
+    ∙ ap (λ v. long_go (suc left) v (count + 1) (septets (suc c) n ++ rest)) next
+    ∙ read_groups (suc c) left (count + 1) n rest (omega only) (omega only (most)) small large (omega only (counted))
+        (λ one. absurd (omega only (one, counted)))
+    ∙ ap (λ k. Some (n , k)) {x = count + 1 + suc c} {y = count + suc (suc c)} (omega only)
+
+-- The bands of `groups`
+pub groups_band : (n : ℕ) → 1 ≤ n → n < 2 ^ 32 →
+    (1 ≤ groups n) × (groups n ≤ 5) × (2 ^ (7 * (groups n - 1)) ≤ n) × (n < 2 ^ (7 * groups n))
+groups_band n positive small =
+    let cases : (n < 2 ^ 7) ⊎ ((2 ^ 7 ≤ n) × (n < 2 ^ 14)) ⊎ ((2 ^ 14 ≤ n) × (n < 2 ^ 21))
+        ⊎ ((2 ^ 21 ≤ n) × (n < 2 ^ 28)) ⊎ (2 ^ 28 ≤ n) = omega only in
+    let P = λ (g : ℕ). (1 ≤ g) × (g ≤ 5) × (2 ^ (7 * (g - 1)) ≤ n) × (n < 2 ^ (7 * g)) in
+    elim cases [
+        inl band ↦ subst P (sym (let g : groups n ≡ 1 = grind only (band) in g)) (omega only, omega only, omega only (positive), band)
+      | inr more ↦ elim more [
+          inl band ↦ subst P (sym (let g : groups n ≡ 2 = grind only (band) in g)) (omega only, omega only, band.0, band.1)
+        | inr more2 ↦ elim more2 [
+            inl band ↦ subst P (sym (let g : groups n ≡ 3 = grind only (band) in g)) (omega only, omega only, band.0, band.1)
+          | inr more3 ↦ elim more3 [
+              inl band ↦ subst P (sym (let g : groups n ≡ 4 = grind only (band) in g)) (omega only, omega only, band.0, band.1)
+            | inr band ↦ subst P (sym (let g : groups n ≡ 5 = grind only (band) in g)) (omega only, omega only, band, omega only (small))
+            ]
+          ]
+        ]
+    ]
+
+-- A number in the long form is read back.
+pub long_read : (first n : ℕ) (rest : List ℕ) → 31 ≤ n → n < 2 ^ 32 →
+    long_of (first ∷ base128 n ++ rest) ≡ Some (n , 1 + groups n)
+long_read first n rest large small =
+    let band = groups_band n (omega only (large)) small in
+    let empty : n / 2 ^ (7 * groups n) ≡ 0 = div-eq_of_lt band.3 in
+    ap (λ a. long_go 5 a 1 (base128 n ++ rest)) (sym empty)
+    ∙ read_groups (groups n) 4 1 n rest band.0 band.1 small large (omega only) (λ _. (band.2 , band.3))
+
+-- No identifier of the class UNIVERSAL starts with a byte of another class.
+universal_none : (b : ℕ) → 0x40 ≤ b → universal_tag b ≡ None
+universal_none b high = grind_qf (high)
+
+-- The first byte of a numbered identifier
+first_byte : (class : ℕ) (c : Bool) (n : ℕ) → ℕ
+first_byte class c n = class + cond c 0x20 0 + cond (ltb n 31) n 31
+
+numbered_read : (class : ℕ) (c : Bool) (n : ℕ) (rest : List ℕ) → (class ≡ 0x40) ⊎ (class ≡ 0x80) ⊎ (class ≡ 0xC0) →
+    n < 2 ^ 32 → tag_of (numbered class c n ++ rest) ≡ Some (make_tag (first_byte class c n) n , rest)
+unfolding first_byte
+numbered_read class c n rest which small =
+    let first = first_byte class c n in
+    let flag : cond c 0x20 0 < 0x40 = elim c as (λ b. cond b 0x20 0 < 0x40) [ true ↦ omega only | false ↦ omega only ] in
+    let classes : (class % 32 ≡ 0) × (0x40 ≤ class) × (class ≤ 0xC0) = elim which [
+        inl one ↦ (omega only (one), omega only (one), omega only (one))
+      | inr more ↦ elim more [
+          inl two ↦ (omega only (two), omega only (two), omega only (two))
+        | inr three ↦ (omega only (three), omega only (three), omega only (three))
+        ]
+      ] in
+    let flag_mod : cond c 0x20 0 % 32 ≡ 0 = elim c as (λ b. cond b 0x20 0 % 32 ≡ 0) [ true ↦ refl | false ↦ refl ] in
+    let none : universal_tag first ≡ None = universal_none first (omega only (classes)) in
+    let cases : (n < 31) ⊎ (31 ≤ n) = omega only in
+    elim cases [
+        inl low ↦
+          let number : cond (ltb n 31) n 31 ≡ n = grind only (low) in
+          let rest_none : numbered_rest n ≡ [] = grind only (low) in
+          let low_bits : first % 32 ≡ n = omega only (number, classes, flag_mod, low) in
+          let input = first ∷ (numbered_rest n ++ rest) in
+          let not_universal : ltb first 0x40 ≡ false = grind only (classes) in
+          let short : eqb (first % 32) 31 ≡ false = grind only (low_bits, low) in
+          ap (from_first first input) none
+          ∙ ap (λ b. cond b None (numbered_of first input)) not_universal
+          ∙ ap (λ b. cond b (long_then first input (long_of input)) (Some (make_tag first (first % 32) , drop 1 input)))
+              short
+          ∙ ap₂ (λ k l. Some (make_tag first k , l)) low_bits (ap (λ l. l ++ rest) rest_none)
+      | inr high ↦
+          let number : cond (ltb n 31) n 31 ≡ 31 = grind only (high) in
+          let rest_long : numbered_rest n ≡ base128 n = grind only (high) in
+          let low_bits : first % 32 ≡ 31 = omega only (number, classes, flag_mod) in
+          let long = long_read first n rest high small in
+          let input = first ∷ (numbered_rest n ++ rest) in
+          let not_universal : ltb first 0x40 ≡ false = grind only (classes) in
+          let marked : eqb (first % 32) 31 ≡ true = grind only (low_bits) in
+          let input_is : input ≡ first ∷ (base128 n ++ rest) = ap (λ l. first ∷ (l ++ rest)) rest_long in
+          let after : drop (1 + groups n) input ≡ rest =
+            ap (λ l. drop (1 + groups n) l) input_is
+            ∙ ap (λ k. drop k (first ∷ (base128 n ++ rest))) {x = 1 + groups n} {y = suc (groups n)} (omega only)
+            ∙ ap (λ k. drop k (base128 n ++ rest)) (sym (length-septets (groups n) n))
+            ∙ drop_left (base128 n) rest in
+          ap (from_first first input) none
+          ∙ ap (λ b. cond b None (numbered_of first input)) not_universal
+          ∙ ap (λ b. cond b (long_then first input (long_of input)) (Some (make_tag first (first % 32) , drop 1 input)))
+              marked
+          ∙ ap (long_then first input) (ap long_of input_is ∙ long)
+          ∙ ap (λ l. Some (make_tag first n , l)) after
+    ]
+
+-- The tag of each class from its first byte
+class_tag : (c : Bool) (number : ℕ) (n : ℕ) →
+    (make_tag (first_byte 0x40 c n) number ≡ Application c (record { field-0 = number }))
+    × (make_tag (first_byte 0x80 c n) number ≡ ContextSpecific c (record { field-0 = number }))
+    × (make_tag (first_byte 0xC0 c n) number ≡ Private c (record { field-0 = number }))
+unfolding first_byte
+class_tag true number n =
+    let low : cond (ltb n 31) n 31 < 32 = grind only in
+    (grind_qf only (low), grind_qf only (low), grind_qf only (low))
+class_tag false number n =
+    let low : cond (ltb n 31) n 31 < 32 = grind only in
+    (grind_qf only (low), grind_qf only (low), grind_qf only (low))
+
+-- What `tag_of` reads from the identifier of a tag
+pub tag_read : (tag : Tag) (rest : List ℕ) → ValidTag tag → tag_of (identifier tag ++ rest) ≡ Some (tag , rest)
+tag_read Boolean _ _ = refl
+tag_read Integer _ _ = refl
+tag_read BitString _ _ = refl
+tag_read OctetString _ _ = refl
+tag_read Null _ _ = refl
+tag_read ObjectIdentifier _ _ = refl
+tag_read Real _ _ = refl
+tag_read Enumerated _ _ = refl
+tag_read Utf8String _ _ = refl
+tag_read RelativeOid _ _ = refl
+tag_read Sequence _ _ = refl
+tag_read Set _ _ = refl
+tag_read NumericString _ _ = refl
+tag_read PrintableString _ _ = refl
+tag_read TeletexString _ _ = refl
+tag_read VideotexString _ _ = refl
+tag_read Ia5String _ _ = refl
+tag_read UtcTime _ _ = refl
+tag_read GeneralizedTime _ _ = refl
+tag_read VisibleString _ _ = refl
+tag_read GeneralString _ _ = refl
+tag_read BmpString _ _ = refl
+tag_read (Application c number) rest small =
+    numbered_read 0x40 c number.field-0 rest (inl refl) small
+    ∙ ap (λ t. Some (t , rest)) (class_tag c number.field-0 number.field-0).0
+tag_read (ContextSpecific c number) rest small =
+    numbered_read 0x80 c number.field-0 rest (inr (inl refl)) small
+    ∙ ap (λ t. Some (t , rest)) (class_tag c number.field-0 number.field-0).1
+tag_read (Private c number) rest small =
+    numbered_read 0xC0 c number.field-0 rest (inr (inr refl)) small
+    ∙ ap (λ t. Some (t , rest)) (class_tag c number.field-0 number.field-0).2
+
+-- Two identifiers of valid tags that an input begins with are the same.
+pub identifier_unique : (a b : Tag) (xs ys : List ℕ) → ValidTag a → ValidTag b →
+    identifier a ++ xs ≡ identifier b ++ ys → (a ≡ b) × (xs ≡ ys)
+identifier_unique a b xs ys valid_a valid_b same =
+    let both : ◌≡◌ {A = Option (Tag × List ℕ)} (Some (a , xs)) (Some (b , ys)) =
+      sym (tag_read a xs valid_a) ∙ ap tag_of same ∙ tag_read b ys valid_b in
+    let pair = some-injective (a , xs) (b , ys) both in
+    (ap (λ p. p.0) pair , ap (λ p. p.1) pair)
+
+-- A tag whose number has 32 bits is valid.
+pub valid_of : (t : Tag) →
+    ((c : Bool) (n : TagNumber) → t ≡ Application c n → n.field-0 < 2 ^ 32) →
+    ((c : Bool) (n : TagNumber) → t ≡ ContextSpecific c n → n.field-0 < 2 ^ 32) →
+    ((c : Bool) (n : TagNumber) → t ≡ Private c n → n.field-0 < 2 ^ 32) → ValidTag t
+valid_of (Application c n) app _ _ = app c n refl
+valid_of (ContextSpecific c n) _ context _ = context c n refl
+valid_of (Private c n) _ _ private = private c n refl
+valid_of Boolean _ _ _ = omega only
+valid_of Integer _ _ _ = omega only
+valid_of BitString _ _ _ = omega only
+valid_of OctetString _ _ _ = omega only
+valid_of Null _ _ _ = omega only
+valid_of ObjectIdentifier _ _ _ = omega only
+valid_of Real _ _ _ = omega only
+valid_of Enumerated _ _ _ = omega only
+valid_of Utf8String _ _ _ = omega only
+valid_of RelativeOid _ _ _ = omega only
+valid_of Sequence _ _ _ = omega only
+valid_of Set _ _ _ = omega only
+valid_of NumericString _ _ _ = omega only
+valid_of PrintableString _ _ _ = omega only
+valid_of TeletexString _ _ _ = omega only
+valid_of VideotexString _ _ _ = omega only
+valid_of Ia5String _ _ _ = omega only
+valid_of UtcTime _ _ _ = omega only
+valid_of GeneralizedTime _ _ _ = omega only
+valid_of VisibleString _ _ _ = omega only
+valid_of GeneralString _ _ _ = omega only
+valid_of BmpString _ _ _ = omega only

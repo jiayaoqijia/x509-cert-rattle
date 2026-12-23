@@ -1,0 +1,68 @@
+-- Copyright 2026 The der-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the code reads a tag, step by step. The contracts of the public functions don't mention this: they say what is
+-- read in terms of `Encoding`. A reviewer can skip it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.der.types use
+    Application, BitString, BmpString, Boolean, ContextSpecific, Enumerated, GeneralString, GeneralizedTime, Ia5String,
+    Integer, Null, NumericString, ObjectIdentifier, OctetString, PrintableString, Private, Real, RelativeOid, Sequence,
+    Set, Tag, TeletexString, UtcTime, Utf8String, VideotexString, VisibleString
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The tag of the class UNIVERSAL with this identifier
+abbrev pub universal_tag : ℕ → Option Tag
+universal_tag b =
+    cond (eqb b 0x01) (Some Boolean) (cond (eqb b 0x02) (Some Integer) (cond (eqb b 0x03) (Some BitString)
+    (cond (eqb b 0x04) (Some OctetString) (cond (eqb b 0x05) (Some Null) (cond (eqb b 0x06) (Some ObjectIdentifier)
+    (cond (eqb b 0x09) (Some Real) (cond (eqb b 0x0A) (Some Enumerated) (cond (eqb b 0x0C) (Some Utf8String)
+    (cond (eqb b 0x0D) (Some RelativeOid) (cond (eqb b 0x12) (Some NumericString)
+    (cond (eqb b 0x13) (Some PrintableString) (cond (eqb b 0x14) (Some TeletexString)
+    (cond (eqb b 0x15) (Some VideotexString) (cond (eqb b 0x16) (Some Ia5String) (cond (eqb b 0x17) (Some UtcTime)
+    (cond (eqb b 0x18) (Some GeneralizedTime) (cond (eqb b 0x1A) (Some VisibleString)
+    (cond (eqb b 0x1B) (Some GeneralString) (cond (eqb b 0x1E) (Some BmpString) (cond (eqb b 0x30) (Some Sequence)
+    (cond (eqb b 0x31) (Some Set) None)))))))))))))))))))))
+
+-- A number in the long form, from the bytes after the first: at most `left` more groups of seven bits, with `number`
+-- read so far and `count` bytes of the tag read so far. It gives the number and the count of all the tag's bytes.
+abbrev pub long_go : (left number count : ℕ) → List ℕ → Option (ℕ × ℕ)
+long_go zero _ _ _ = None
+long_go (suc _) _ _ [] = None
+long_go (suc left) number count (byte ∷ rest) =
+    cond (eqb count 1 && eqb byte 0x80) None
+      (cond (leb (2 ^ 25) number) None
+        (cond (ltb byte 0x80)
+          (cond (ltb (number * 128 + byte % 128) 31) None (Some (number * 128 + byte % 128 , count + 1)))
+          (long_go left (number * 128 + byte % 128) (count + 1) rest)))
+
+abbrev pub long_of : List ℕ → Option (ℕ × ℕ)
+long_of input = long_go 5 0 1 (drop 1 input)
+
+-- A numbered tag from its first byte and its number
+abbrev pub make_tag : (first number : ℕ) → Tag
+make_tag first number =
+    cond (ltb first 0x80) (Application (leb 32 (first % 64)) (record { field-0 = number }))
+      (cond (ltb first 0xC0) (ContextSpecific (leb 32 (first % 64)) (record { field-0 = number }))
+        (Private (leb 32 (first % 64)) (record { field-0 = number })))
+
+abbrev pub long_then : (first : ℕ) (input : List ℕ) → Option (ℕ × ℕ) → Option (Tag × List ℕ)
+long_then _ _ None = None
+long_then first input (Some found) = Some (make_tag first found.0 , drop found.1 input)
+
+abbrev pub numbered_of : (first : ℕ) (input : List ℕ) → Option (Tag × List ℕ)
+numbered_of first input =
+    cond (eqb (first % 32) 31) (long_then first input (long_of input)) (Some (make_tag first (first % 32) , drop 1 input))
+
+abbrev pub from_first : (first : ℕ) (input : List ℕ) → Option Tag → Option (Tag × List ℕ)
+from_first _ input (Some tag) = Some (tag , drop 1 input)
+from_first first input None = cond (ltb first 0x40) None (numbered_of first input)
+
+-- The tag that `input` begins with, and what follows it
+abbrev pub tag_of : List ℕ → Option (Tag × List ℕ)
+tag_of [] = None
+tag_of (first ∷ rest) = from_first first (first ∷ rest) (universal_tag first)

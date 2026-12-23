@@ -1,0 +1,120 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! OCTET STRING: any bytes
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+use std::marker::Model;
+
+ghost { from native.List use length };
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+/// Bytes, borrowed. A contract sees them as the list of bytes.
+#[derive(Clone, Copy, Drop)]
+pub struct OctetStringRef<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Model for OctetStringRef<'a> {
+    ghost Value = { List ℕ };
+    ghost OctetStringRef = { λ bytes. bytes.now };
+}
+
+impl<'a> OctetStringRef<'a> {
+    /// These bytes, if there are less than 2 ^ 32 of them
+    #[inline]
+    pub fn new(bytes: &'a [u8]) -> Result<OctetStringRef<'a>>
+        ensures ok { (it : _) → result ≡ Ok it → it ≡ bytes.now }
+        ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length bytes.now }
+    {
+        if bytes.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::OctetString }));
+        }
+        Ok(OctetStringRef { bytes })
+    }
+
+    /// The bytes
+    #[inline]
+    pub fn as_bytes(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes
+    }
+
+    /// How many bytes there are
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    /// Whether there are none
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now ≡ []) }
+    {
+        self.bytes.len() == 0
+    }
+}
+
+impl<'a> EncodeValue for OctetStringRef<'a> {
+    ghost content = { specs.bytes_content };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        crate::length::of_slice(self.bytes)
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.bytes);
+    }
+}
+
+impl<'a> FixedTag for OctetStringRef<'a> {
+    ghost the_tag = { types.OctetString };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::OctetString
+    }
+}
+
+impl<'a> DecodeValue<'a> for OctetStringRef<'a> {
+    ghost fits = { specs.any_fits };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<OctetStringRef<'a>> {
+        Ok(OctetStringRef { bytes: content })
+    }
+}
+
+impl<'a> crate::encode::Encode for OctetStringRef<'a> {
+    ghost encoding = { specs.fixed_encoding types.OctetString specs.bytes_content };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for OctetStringRef<'a> {
+    ghost fits = { specs.Fixed_fits types.OctetString specs.bytes_content specs.any_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.OctetString (specs.bytes_content it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<OctetStringRef<'a>> {
+        crate::decode::decode_fixed(reader)
+    }
+}

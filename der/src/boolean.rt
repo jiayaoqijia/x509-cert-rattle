@@ -1,0 +1,76 @@
+// Copyright 2026 The der-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! BOOLEAN: one byte, 0xFF for true and 0x00 for false
+
+use crate::decode::DecodeValue;
+use crate::encode::{EncodeValue, FixedTag};
+use crate::error::{Error, ErrorKind, Result};
+use crate::length::Length;
+use crate::Tag;
+
+ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
+
+impl EncodeValue for bool {
+    ghost content = { specs.boolean };
+
+    #[inline]
+    fn value_len(&self) -> Result<Length> {
+        Ok(Length::new(1))
+    }
+
+    #[inline]
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        out.push(if *self { 0xFF } else { 0x00 });
+    }
+}
+
+impl FixedTag for bool {
+    ghost the_tag = { types.Boolean };
+
+    #[inline]
+    fn tag() -> Tag {
+        Tag::Boolean
+    }
+}
+
+impl<'a> DecodeValue<'a> for bool {
+    ghost fits = { specs.any_fits };
+
+    #[inline]
+    fn decode_value(content: &'a [u8]) -> Result<bool> {
+        if content.len() != 1 {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Boolean }));
+        }
+        match content[0] {
+            0x00 => Ok(false),
+            0xFF => Ok(true),
+            _ => Err(Error::new(ErrorKind::Noncanonical { tag: Tag::Boolean })),
+        }
+    }
+}
+
+impl crate::encode::Encode for bool {
+    ghost encoding = { specs.fixed_encoding types.Boolean specs.boolean };
+
+    #[inline]
+    fn encoded_len(&self) -> Result<Length> {
+        crate::encode::encoded_len_fixed(self)
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        crate::encode::encode_fixed(self, out)
+    }
+}
+
+impl<'a> crate::decode::Decode<'a> for bool {
+    ghost fits = { specs.Fixed_fits types.Boolean specs.boolean specs.any_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some types.Boolean (specs.boolean it) };
+
+    #[inline]
+    fn decode(reader: &mut crate::reader::SliceReader<'a>) -> Result<bool> {
+        crate::decode::decode_fixed(reader)
+    }
+}

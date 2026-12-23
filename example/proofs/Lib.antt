@@ -1,0 +1,10 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.x509.specs.Lemmas.Defaults use false_absent, plain_extension
+
+pub ruleset default_tactic = (auto, false_absent, plain_extension)
