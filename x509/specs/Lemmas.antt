@@ -4,3 +4,7 @@
 -- Theorems for users of this library
 
 pub mod Defaults
+
+pub mod Names
+pub mod Ids
+pub mod Unique

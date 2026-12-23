@@ -14,7 +14,7 @@
   <a href="#formal-verification"><img src="https://img.shields.io/badge/proofs-machine--checked-brightgreen" alt="proofs: machine-checked" /></a>
   <img src="https://img.shields.io/badge/unsafe-none-brightgreen" alt="unsafe: none" />
   <img src="https://img.shields.io/badge/axioms-none-brightgreen" alt="axioms: none" />
-  <a href="#tests"><img src="https://img.shields.io/badge/tested%20against%20x509--cert%200.3.2-52%2C000%20cases-blue" alt="tested against x509-cert 0.3.2: 52,000 cases" /></a>
+  <a href="#tests"><img src="https://img.shields.io/badge/tested%20against%20x509--cert%200.3.2-72%2C000%20cases-blue" alt="tested against x509-cert 0.3.2: 72,000 cases" /></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C%20unaudited-orange" alt="status: research, unaudited" /></a>
 </p>
 
@@ -58,16 +58,19 @@
 > for `Certificate`, `TbsCertificate`, `Version`, `SerialNumber` (at most 21 bytes of content),
 > `Validity` with `Time` (UTCTime or GeneralizedTime), `Name` as a SEQUENCE OF `RelativeDistinguishedName`, SETs OF
 > `AttributeTypeAndValue` in DER's order, `Extension` and the list of extensions, and the extensions
-> `BasicConstraints`, `SubjectKeyIdentifier` and `ExtendedKeyUsage`. They rest on
+> `BasicConstraints`, `SubjectKeyIdentifier`, `ExtendedKeyUsage`, `SubjectAltName` and `IssuerAltName` with
+> `GeneralName`, `KeyUsage` (a named BIT STRING, so with no zero bits at its end), `AuthorityKeyIdentifier` and
+> `AuthorityInfoAccess`. `get_extension` gives the extension of a type when there is exactly one, and an error when
+> there are two or more. A lemma says that the bytes under the signature are `to_der` of the `TbsCertificate` that was
+> read, and that two certificates with the same bytes are the same. They rest on
 > [der-rattle](https://github.com/jiayaoqijia/der-rattle)'s proved `der` and `spki`, which come with this repository.
 > Nothing panics, and every loop ends.
 > **Only tested:** which kind of error comes back. The proofs say that the input is refused; the kind may differ from
-> the crate's, and does in 79 of 22,468 refusals in the tests.
-> **Missing:** the extensions KeyUsage, SubjectAltName and IssuerAltName with `GeneralName`,
-> AuthorityKeyIdentifier, CertificatePolicies, NameConstraints, CRL distribution points and the rest of RFC 5280's;
-> the owned types and profiles of the crate; certificate requests (PKCS #10) and CRLs; the builder that signs; and
-> PEM, which [pem-rattle](https://github.com/jiayaoqijia/pem-rattle) reads. The [whole list](#what-is-missing) is
-> below.
+> the crate's, and does in 781 of 33,064 refusals in the tests.
+> **Missing:** the extensions CRLDistributionPoints, CertificatePolicies, NameConstraints and the rest of RFC 5280's;
+> the GeneralNames x400Address and ediPartyName, which are refused; the owned types and profiles of the crate;
+> certificate requests (PKCS #10) and CRLs; the builder that signs; and PEM, which
+> [pem-rattle](https://github.com/jiayaoqijia/pem-rattle) reads. The [whole list](#what-is-missing) is below.
 > **Limits:** lengths of 32 bits, as in `der`; object identifiers of at most 39 bytes, as in `const-oid`.
 > **Timing:** a certificate is public data, and nothing here tries to hide it.
 > **Speed:** faster than the crate in each of the six operations measured, by 1.3 to 3.2 times. The crate's types own
@@ -80,8 +83,8 @@ crate that reads and writes them in pure Rust. Here its main types come with a p
 they write are one and the same, byte for byte.
 
 ```rust
-use der::{Decode, Encode};
-use x509::{BasicConstraints, Certificate, Version};
+use der::{Decode, Encode, ObjectIdentifier};
+use x509::{BasicConstraints, Certificate, GeneralName, SubjectAltName, Version};
 
 let der = certificate.to_der().unwrap();                       // the bytes of RFC 5280's definition
 let back = Certificate::from_der(&der).unwrap();               // the one certificate with those bytes
@@ -89,6 +92,13 @@ let tbs = &back.tbs_certificate;
 let v3 = match tbs.version { Version::V3 => true, _ => false };
 let ca = BasicConstraints::from_der(&[0x30, 0x03, 0x01, 0x01, 0xff]).unwrap();  // cA TRUE, no path length
 assert!(BasicConstraints::from_der(&[0x30, 0x03, 0x01, 0x01, 0x00]).is_err());  // cA FALSE is the DEFAULT
+
+let san = tbs.get_extension(&ObjectIdentifier::new("2.5.29.17").unwrap()).unwrap().unwrap();  // there once
+for name in &SubjectAltName::from_der(san.extn_value.as_bytes()).unwrap() {
+    if let GeneralName::DnsName(dns) = name {
+        println!("dNSName: {}", core::str::from_utf8(dns.as_bytes()).unwrap());
+    }
+}
 ```
 
 | Claim | Basis |
@@ -97,11 +107,13 @@ assert!(BasicConstraints::from_der(&[0x30, 0x03, 0x01, 0x01, 0x00]).is_err());  
 | `from_der` gives `Ok x` only if the input is the encoding of `x`, and `x` is the only value with that encoding | **Proved** |
 | `from_der` gives an error only if the input is the encoding of no value | **Proved** |
 | A DEFAULT field with its default value takes no bytes, and is refused when it is written out | **Proved** |
+| `get_extension` gives the one extension of a type, `None` if there is none, and an error if there are more | **Proved** |
+| The bytes that the signature covers are `to_der` of the `TbsCertificate` that was read | **Proved**, a lemma |
 | Nothing panics, every call ends, and nothing reads or writes memory that it shouldn't | **Proved** |
 | The signature, the chain and the dates are checked | **No.** Nothing here checks them |
-| The kind of each error is the one that the crate gives | **Tested**; it differs in 79 of 22,468 refusals |
+| The kind of each error is the one that the crate gives | **Tested**; it differs in 781 of 33,064 refusals |
 | It reads the certificates of the crate's own tests as the crate does, and writes them back alike | **Tested**, 22 certificates and 4,400 damaged copies |
-| It reads and writes what the Rust crate does, for every DER input | **Tested**, in 52,422 cases |
+| It reads and writes what the Rust crate does, for every DER input | **Tested**, in 72,422 cases |
 | It is faster than the Rust crate, by 1.3 to 3.2 times | **Measured**, on one busy machine |
 
 **Related work.** [safdafang/rattle-x509](https://github.com/safdafang/rattle-x509) reads X.509 v3 certificates in Rattle and
@@ -125,10 +137,20 @@ The Rust crate is widely used. On 23 December 2026, crates.io counted 85.7 milli
 - **Names:** `Name` as an RDNSequence, each `RelativeDistinguishedName` a SET OF `AttributeTypeAndValue` in DER's order,
   with values of any tag.
 - **Times:** `Validity` with two `Time`s, each a UTCTime or a GeneralizedTime, as `der` checks them.
-- **Extensions:** `Extension` with its OID, `critical` and value, the list of them, and `BasicConstraints`,
-  `SubjectKeyIdentifier` and `ExtendedKeyUsage` to read the values.
-- **Theorems for your proofs,** in [`x509/specs/Lemmas`](x509/specs/Lemmas): that v1 and FALSE take no bytes, and
-  what an extension that isn't critical is made of. The [example](example) uses one.
+- **Extensions:** `Extension` with its OID, `critical` and value, the list of them, and to read the values
+  `BasicConstraints`, `SubjectKeyIdentifier`, `ExtendedKeyUsage`, `KeyUsage`, `AuthorityKeyIdentifier`, and
+  `SubjectAltName`, `IssuerAltName` and `AuthorityInfoAccessSyntax` with their `GeneralName`s.
+- **GeneralName,** the name that HTTPS matches a host against: otherName, rfc822Name, dNSName, directoryName, URI,
+  iPAddress and registeredID, each under its own tag, IMPLICIT or, for directoryName, EXPLICIT. The IA5 strings are
+  checked to be IA5.
+- **KeyUsage** as a named BIT STRING: DER leaves no zero bit at its end, so `03 02 07 80` is digitalSignature and
+  `03 02 00 80` is refused. `contains(KeyUsage::KEY_CERT_SIGN)` asks for one bit.
+- **One extension of a type:** `TbsCertificate::get_extension(oid)` is `None`, the one extension, or an error when
+  the OID is there twice, which RFC 5280 forbids.
+- **Theorems for your proofs,** in [`x509/specs/Lemmas`](x509/specs/Lemmas): that two certificates with the same
+  bytes are equal, that the TBSCertificate's bytes are inside the certificate's as they are, that v1 and FALSE take no
+  bytes, and what an extension that isn't critical is made of. The [example](example) uses them to show that what a
+  signature covers is the `TbsCertificate` that was read.
 
 ## Quickstart
 
@@ -153,7 +175,7 @@ cd x509-cert-rattle
 bazel build //...
 bazel run //example
 
-# Write what the Rust crate gives for 52,000 values, damaged encodings and the certificates of its own tests.
+# Write what the Rust crate gives for 72,000 values, damaged encodings and the certificates of its own tests.
 # This needs only Rust.
 (cd tests/oracle && cargo run --release -q -- ../../build/vectors/vectors.txt 2000)
 
@@ -219,6 +241,16 @@ extensions es   = tlv SEQUENCE (all_of extension es)
 extension e     = tlv SEQUENCE (oid e.extn_id ++ critical e.critical ++ octets e.extn_value)
 critical true   = 01 01 FF                          critical false = []
 basic b         = tlv SEQUENCE (critical b.ca ++ optional integer b.path_len_constraint)
+
+general_name g  = tlv (tag g) (content g)
+  tag: otherName [0] constructed, rfc822Name [1], dNSName [2], directoryName [4] constructed, URI [6],
+       iPAddress [7], registeredID [8]; the content is the IMPLICIT value, or for directoryName the Name
+alt_names ns    = tlv SEQUENCE (all_of general_name ns)
+key_usage k     = bit_string k.bits, where the last named bit is 1    -- 03 02 05 a0: bits 0 and 2
+aki a           = tlv SEQUENCE (optional (implicit 0 octets) a.key_identifier
+                                ++ optional (implicit 1 alt_names) a.authority_cert_issuer
+                                ++ optional (implicit 2 integer) a.authority_cert_serial_number)
+access d        = tlv SEQUENCE (oid d.access_method ++ general_name d.access_location)
 ```
 
 Each type says which values it has (`fits`) and what bytes each has (`encoding`). The contracts are those of der's
@@ -279,6 +311,12 @@ flowchart LR
 | `Extension`, `Vec<Extension>` | `critical` is absent exactly when it is FALSE; an explicit FALSE is refused |
 | `BasicConstraints` | The same for `cA`; `pathLenConstraint` an optional INTEGER below 256 |
 | `SubjectKeyIdentifier`, `ExtendedKeyUsage` | As der's OCTET STRING and SEQUENCE OF OBJECT IDENTIFIER |
+| `GeneralName`, `SubjectAltName`, `IssuerAltName`, `OtherName` | Seven kinds, each under its tag; x400Address, ediPartyName and every other tag refused as `TagUnexpected` |
+| `KeyUsage`: `from_der`, `to_der`, `contains` | A BIT STRING of at most 9 bits whose last bit is 1, or empty; `contains(i)` is bit `i` |
+| `AuthorityKeyIdentifier` | Three optional fields, each present exactly when its tag `[0]`, `[1]` or `[2]` is next |
+| `AuthorityInfoAccessSyntax`, `AccessDescription` | A SEQUENCE OF pairs of an OID and a `GeneralName` |
+| `TbsCertificate::get_extension` | `Ok(None)` if no extension has the OID, `Ok(Some(e))` if `e` is the only one, an error if two or more have it |
+| Lemmas `certificate_unique`, `tbs_inside` | Equal bytes are equal certificates; the certificate's bytes hold `to_der` of its TBSCertificate |
 
 After an error the reader is where it was. Nothing panics, and every call ends. No function here calls itself, and what
 a reader allocates is at most the length of its input; that holds by how the code is written, and isn't a claim of the
@@ -290,9 +328,9 @@ proofs.
 > Formal verification is never absolute. It moves the trust from the code to a smaller set of things.
 
 - **The definitions and the contracts.** A proof shows that the code does what they say, not that they say what you
-  want. They are the part to review: about 150 lines in [`x509/specs`](x509/specs/Lib.antt), and those of
+  want. They are the part to review: about 250 lines in [`x509/specs`](x509/specs/Lib.antt), and those of
   [`der/specs`](der/specs) and [`spki/specs`](spki/specs/Lib.antt) below them. If a definition said something that
-  RFC 5280 doesn't, the proofs would hold and the encoding would be wrong. The oracle's 52,422 cases and the crate's
+  RFC 5280 doesn't, the proofs would hold and the encoding would be wrong. The oracle's 72,422 cases and the crate's
   22 certificates are what speak for them.
 - **Rattle.** The proof is as good as AnTT's checker, the front end that reads the source, the contracts of the
   standard library, and the model of the processor and of Linux. Rattle's [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)
@@ -311,7 +349,7 @@ Lines, without comments and blank ones:
 
 | Part | Code | Contracts and specification | Proofs |
 |:--|--:|--:|--:|
-| `x509` | 516 | 282 | 1,245 |
+| `x509` | 899 | 480 | 2,484 |
 | `der`, from der-rattle | 2,811 | 945 | 2,155 |
 | `spki`, from der-rattle | 106 | 62 | 260 |
 
@@ -321,6 +359,12 @@ So each such field is read by a function that looks at the tag itself, with a co
 the next field rules out each tag that could have come first. The TBSCertificate has ten fields, three of them
 optional, so its proof follows the reader through 10 steps and the lengths through 9 sums; a small script writes that
 part. The lemma that no two certificates have the same content is built from those of the fields, one after the other.
+
+The extensions came after. A `GeneralName` is a CHOICE of seven tags, so its reader looks at the tag once, and the
+proof that no other kind could have those bytes goes through the tag's number and its constructed bit. KeyUsage's
+definition had to say what DER asks of a named BIT STRING, that no zero bit ends it, and `contains` is proved against
+that definition. `get_extension` is a loop over the list with an invariant that the extensions of the OID so far are
+the one found, if any.
 
 ## Design
 
@@ -344,16 +388,18 @@ The profile of RFC 5280 that says which to use for which year is up to the write
 | Certificate | `Certificate` (`tbs_certificate`, `signature_algorithm`, `signature`), `TbsCertificate` (all ten fields) |
 | Fields | `Version` (`V1`, `V2`, `V3`), `SerialNumber` (`value`), `Validity` (`not_before`, `not_after`), `Time` (`Utc`, `General`) |
 | Names | `Name`, `RelativeDistinguishedName`, `AttributeTypeAndValue` (`oid`, `value`) |
-| Extensions | `Extension` (`extn_id`, `critical`, `extn_value`), `BasicConstraints` (`ca`, `path_len_constraint`), `SubjectKeyIdentifier`, `ExtendedKeyUsage` |
+| Extensions | `Extension` (`extn_id`, `critical`, `extn_value`), `TbsCertificate::get_extension`, `BasicConstraints` (`ca`, `path_len_constraint`), `SubjectKeyIdentifier`, `ExtendedKeyUsage`, `KeyUsage` (`bits`, `contains`, `DIGITAL_SIGNATURE` to `DECIPHER_ONLY`), `AuthorityKeyIdentifier` (`key_identifier`, `authority_cert_issuer`, `authority_cert_serial_number`), `AuthorityInfoAccessSyntax`, `AccessDescription` (`access_method`, `access_location`) |
+| Names in extensions | `GeneralName` (`OtherName`, `Rfc822Name`, `DnsName`, `DirectoryName`, `UniformResourceIdentifier`, `IpAddress`, `RegisteredId`), `GeneralNames`, `SubjectAltName`, `IssuerAltName`, `OtherName` (`type_id`, `value`) |
 | Traits | `Decode` (`decode`, `from_der`), `Encode` (`encode`, `encoded_len`, `to_der`), from `der` |
 | Below | everything of `der` and `spki`, as in [der-rattle](https://github.com/jiayaoqijia/der-rattle#api) |
 
 ### What is missing
 
-- The extensions KeyUsage, SubjectAltName, IssuerAltName and `GeneralName`, AuthorityKeyIdentifier,
-  CertificatePolicies, PolicyMappings, NameConstraints, PolicyConstraints, InhibitAnyPolicy, CRLDistributionPoints,
-  AuthorityInfoAccess and the others of `x509_cert::ext::pkix`. Their values can be read as `extn_value` bytes, and
-  parsed with `der`.
+- The extensions CRLDistributionPoints, CertificatePolicies, PolicyMappings, NameConstraints, PolicyConstraints,
+  InhibitAnyPolicy, SubjectDirectoryAttributes and the others of `x509_cert::ext::pkix` that aren't listed above.
+  Their values can be read as `extn_value` bytes, and parsed with `der`.
+- The GeneralNames x400Address and ediPartyName.
+- What the extensions mean: nothing here matches a host name against a dNSName or applies a KeyUsage.
 - The owned types and the profiles (`Rfc5280`, `Raw`) of the crate, and its accessor methods; here the fields are
   public.
 - Certificate requests (PKCS #10), CRLs, the `builder` that signs, `load_pem_chain`, and `hash`.
@@ -369,6 +415,10 @@ The profile of RFC 5280 that says which to use for which year is up to the write
 - `Time` writes the tag that it was given, and doesn't choose UTCTime or GeneralizedTime by the year.
 - There is no `Profile` parameter. The types behave as one profile, the strict one.
 - Every input that isn't DER is refused, DEFAULT fields written out included.
+- A `GeneralName` of the kinds x400Address and ediPartyName is refused, as an error `TagUnexpected`.
+- `KeyUsage` holds its BIT STRING and has `contains(bit)`, where the crate has a set of flags.
+- `get_extension` gives the `Extension`, and the caller reads its value with the type's `from_der`; the crate's `get`
+  reads it too.
 
 ## Use it with an AI model
 
@@ -413,15 +463,15 @@ help with the language and its proofs, so install them too.
 
 ## Tests
 
-The [oracle](tests/oracle/src/main.rs) takes 12 types, from `AttributeTypeAndValue` to `Certificate`, and for each it
+The [oracle](tests/oracle/src/main.rs) takes 17 types, from `AttributeTypeAndValue` to `Certificate`, and for each it
 writes 2,000 random values with the Rust crate `x509-cert` 0.3.2, and 2,000 encodings damaged: a byte changed, cut off,
 added or removed, a length in the long form, a tag changed, a DEFAULT written out. It also reads the 22 certificates
 of the crate's own tests that are DER, from the copy that `cargo` fetched, and 200 damaged copies of each. An input that
 isn't DER is marked so. The proved program reads each input and compares: a value has to come back with the same
 bytes, and a refused input has to be refused.
 
-52,422 cases: 29,954 values read and written alike, 22 of them whole certificates from the crate's tests, and 22,468
-inputs refused, 79 of them with another kind of error than the crate's. None fails.
+72,422 cases: 39,358 values read and written alike, 22 of them whole certificates from the crate's tests, and 33,064
+inputs refused, 781 of them with another kind of error than the crate's. None fails.
 
 <details>
 <summary><b>Planted bugs</b></summary>
@@ -451,6 +501,37 @@ originals were restored.
 
 Three were refused only because an answer written by hand no longer fitted the changed code, so they don't count:
 bytes after the last field allowed, in `Validity` and in `Certificate`, and an explicit FALSE allowed in `Extension`.
+
+For the extensions, 36 more were planted, and all were refused. The 24 below count; the always-wrong one is the
+KeyUsage reader that refuses every input.
+
+| Planted bug | Refused at |
+|---|---|
+| `kind_of`: `[5]` taken for directoryName | the result of `kind_of` |
+| `kind`: a universal tag taken for otherName | the result of `kind` |
+| GeneralName: a dNSName written under `[1]` | the clauses of `encode` for `GeneralName` |
+| GeneralName: an iPAddress counted as EXPLICIT | the clause ok of `encoded_len` for `GeneralName` |
+| OtherName: the value written under `[1]` | the result of `encode_value`, over the tag byte |
+| OtherName: the value looked for under `[1]` | the clauses of `decode_value` for `OtherName` |
+| `named`: decipherOnly read from a zero byte | the result of `named` |
+| `named`: a zero last bit allowed | the result of `named` |
+| KeyUsage: the bits counted from the low end in `contains` | the result of `contains` |
+| KeyUsage: zero bits at the end allowed | the clauses of `decode` for `KeyUsage` |
+| KeyUsage: every input refused | the clauses of `decode` for `KeyUsage` |
+| `same_id`: equal identifiers taken as different | the result of `same_id` |
+| `get_extension`: a second extension of the type allowed | the invariant of its loop |
+| `get_extension`: the extension found forgotten | the invariant of its loop |
+| `read_implicit`: the tag looked for with the other form | the clause missing of `read_implicit` |
+| `read_names`: the tag looked for as primitive | the clause missing of `read_names` |
+| SerialNumber under a tag: 22 bytes allowed | the clauses of `decode_value` for `SerialNumber` |
+| AuthorityKeyIdentifier: the issuer written under `[2]` | the result of `encode_value`, over the tag number |
+| AuthorityKeyIdentifier: the key identifier counted for the serial number | the result of `value_len` |
+| AuthorityKeyIdentifier: the key identifier looked for under `[1]` | the clauses of `decode` when the key identifier or the issuer is refused |
+| AuthorityKeyIdentifier: the issuer looked for under `[2]` | the clauses of `decode` when the issuer is refused |
+| AccessDescription: the method counted for the location | the result of `value_len` |
+
+Ten were refused only because an answer written by hand no longer fitted, and one because a goal was renamed, so
+they don't count; one, a URI counted under `[7]`, has the same length as under `[6]` and is no bug.
 
 </details>
 
@@ -496,7 +577,7 @@ stands for at most one certificate, and writing it back gives the same bytes.
 ### Is the kind of error proved?
 
 No. The proofs say when there is an error, and that there is no value then. Which kind of error comes back is tested
-against the crate, and differs in 79 of 22,468 refusals.
+against the crate, and differs in 781 of 33,064 refusals.
 
 ### How do I read a certificate file?
 

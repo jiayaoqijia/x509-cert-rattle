@@ -1,0 +1,321 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a verifier needs: a certificate is the only one with its bytes, and the bytes that its signature covers are the
+-- encoding of its TbsCertificate.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ⊤
+from Rattle.der.specs use bit_string_fits
+from Rattle.der.specs use
+    Each, Fixed_fits, Maybe, all_of, bit_string_content, bytes_content, context_tag, explicit_encoding, fixed_encoding,
+    identifier, length_bytes, optional_encoding, tag_number, tlv, unsigned
+from Rattle.der.specs.Lemmas.Lengths use identifier_some, tlv_parts, tlv_unique
+from Rattle.der.specs.Lemmas.Tags use identifier_unique
+from Rattle.der.specs.Lemmas.Integers use unsigned_unique
+from Rattle.der.types use BitString, Boolean, GeneralizedTime, Integer, OctetString, Sequence, Set, Tag, UtcTime
+from Rattle.spki.specs use algorithm_encoding, algorithm_whole_fits, spki_content, spki_encoding, spki_fits, spki_whole_fits
+from Rattle.spki.specs use any_encoding, oid_encoding
+from Rattle.spki.specs.Lemmas use algorithm_whole_unique, any_unique, bits_unique, oid_unique, small_content, spki_unique
+from Rattle.x509.specs use
+    NotStart, atv_content, atv_encoding, atv_fits, atv_parts_fits, bits_encoding, bits_fits, certificate_content,
+    certificate_encoding, certificate_fits, certificate_parts_fits, critical_encoding, extension_content,
+    extension_encoding, extension_fits, extension_list_encoding, extension_list_fits, extension_parts_fits,
+    extensions_encoding, extensions_fits, full_bits_encoding, name_encoding, name_fits, octets_encoding, rdn_encoding,
+    rdn_fits, serial_encoding, serial_fits, tbs_content, tbs_encoding, tbs_fits, tbs_parts_fits, time_encoding,
+    time_fits, u8_encoding, u8_fits, validity_content, validity_encoding, validity_fits, validity_parts_fits,
+    version_encoding, version_fits, version_number
+from Rattle.x509.types use
+    AttributeTypeAndValue, Certificate, Extension, General, SerialNumber, TbsCertificate, Time, Utc, V1, V2, V3, Validity,
+    Version
+from native.List use length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Tools
+
+-- Only one value of the type has an encoding that a list begins with.
+abbrev pub Prefix_unique : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) → Type 0
+Prefix_unique encoding fits =
+    (a b : _) (xs ys : List ℕ) → fits a → fits b → encoding a ++ xs ≡ encoding b ++ ys → (a ≡ b) × (xs ≡ ys)
+
+abbrev pub Content_unique : {A : Type 0} (content : A → List ℕ) (fits : A → Type 0) → Type 0
+Content_unique content fits = (a b : _) → fits a → fits b → content a ≡ content b → a ≡ b
+
+pub fixed_unique : {A : Type 0} (tag : Tag) (content : A → List ℕ) (parts : A → Type 0) → Content_unique content parts →
+    Prefix_unique (fixed_encoding tag content) (Fixed_fits tag content parts)
+fixed_unique tag content parts cu a b xs ys fa fb same =
+    let r = tlv_unique tag (content a) (content b) xs ys (small_content tag (content a) fa.1)
+      (small_content tag (content b) fb.1) same in
+    (cu a b fa.0 fb.0 r.0, r.1)
+
+nil_apart : (t : Tag) (x : List ℕ) → [] ≡ identifier t ++ x → ⊥
+nil_apart t x e = let sizes = ap length e in omega only (sizes, length-append (identifier t) x, identifier_some t)
+
+pub tlv_some : (tag : Tag) (content rest : List ℕ) → tlv tag content ++ rest ≡ [] → ⊥
+tlv_some tag content rest e = nil_apart tag _ (sym e ∙ tlv_parts tag content rest)
+
+pub all_unique : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) → Prefix_unique encoding fits →
+    ((x : A) (r : List ℕ) → encoding x ++ r ≡ [] → ⊥) → Content_unique (all_of encoding) (Each fits)
+all_unique encoding fits pu some [] [] _ _ _ = refl
+all_unique encoding fits pu some [] (y ∷ ys) _ _ e = absurd (some y (all_of encoding ys) (sym e))
+all_unique encoding fits pu some (x ∷ xs) [] _ _ e = absurd (some x (all_of encoding xs) e)
+all_unique encoding fits pu some (x ∷ xs) (y ∷ ys) fa fb e =
+    let r = pu x y (all_of encoding xs) (all_of encoding ys) (fa 0 x refl) (fb 0 y refl) e in
+    let rest = all_unique encoding fits pu some xs ys (λ i it h. fa (suc i) it h) (λ i it h. fb (suc i) it h) r.1 in
+    cc (r.0, rest)
+
+-- An OPTIONAL value, followed by something that doesn't begin with its tag
+pub optional_unique : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (tag : Tag) → Prefix_unique encoding fits →
+    ((x : A) (r : List ℕ) → (d : List ℕ) × (encoding x ++ r ≡ identifier tag ++ d)) →
+    (a b : Option A) (xs ys : List ℕ) → Maybe fits a → Maybe fits b → NotStart tag xs → NotStart tag ys →
+    optional_encoding encoding a ++ xs ≡ optional_encoding encoding b ++ ys → (a ≡ b) × (xs ≡ ys)
+optional_unique encoding fits tag pu starts None None xs ys _ _ _ _ e = (refl, e)
+optional_unique encoding fits tag pu starts (Some x) None xs ys _ _ _ ny e =
+    let s = starts x xs in absurd (ny s.0 (sym e ∙ s.1))
+optional_unique encoding fits tag pu starts None (Some y) xs ys _ _ nx _ e =
+    let s = starts y ys in absurd (nx s.0 (e ∙ s.1))
+optional_unique encoding fits tag pu starts (Some x) (Some y) xs ys fa fb _ _ e =
+    let r = pu x y xs ys fa fb e in (ap Some r.0, r.1)
+
+pub tlv_starts : (tag : Tag) (content r : List ℕ) → (d : List ℕ) × (tlv tag content ++ r ≡ identifier tag ++ d)
+tlv_starts tag content r = (_, tlv_parts tag content r)
+
+pub explicit_unique : {A : Type 0} (number : ℕ) (encoding : A → List ℕ) (fits : A → Type 0) → Prefix_unique encoding fits →
+    ((x : A) → fits x → length (encoding x) < 2 ^ 32) → Prefix_unique (explicit_encoding number encoding) fits
+explicit_unique number encoding fits pu small a b xs ys fa fb e =
+    let r = tlv_unique (context_tag true number) (encoding a) (encoding b) xs ys (small a fa) (small b fb) e in
+    let inner = pu a b [] [] fa fb (append-nil (encoding a) ∙ r.0 ∙ sym (append-nil (encoding b))) in
+    (inner.0, r.1)
+
+-- ---- Names
+
+atv_unique : Content_unique atv_content atv_parts_fits
+atv_unique a b fa fb same =
+    let ids = oid_unique a.oid b.oid (any_encoding a.value) (any_encoding b.value) fa.0 fb.0 same in
+    let values = any_unique a.value b.value [] [] fa.1 fb.1
+      (append-nil (any_encoding a.value) ∙ ids.1 ∙ sym (append-nil (any_encoding b.value))) in
+    let o = ids.0 in
+    let v = values.0 in
+    cc (o, v)
+
+atv_prefix : Prefix_unique atv_encoding atv_fits
+atv_prefix = fixed_unique Sequence atv_content atv_parts_fits atv_unique
+
+rdn_prefix : Prefix_unique rdn_encoding rdn_fits
+rdn_prefix a b xs ys fa fb e =
+    let r = tlv_unique Set (all_of atv_encoding a) (all_of atv_encoding b) xs ys
+      (small_content Set _ fa.2) (small_content Set _ fb.2) e in
+    (all_unique atv_encoding atv_fits atv_prefix (λ x r2. tlv_some Sequence (atv_content x) r2) a b fa.0 fb.0 r.0, r.1)
+
+pub name_prefix : Prefix_unique name_encoding name_fits
+name_prefix a b xs ys fa fb e =
+    let r = tlv_unique Sequence (all_of rdn_encoding a) (all_of rdn_encoding b) xs ys
+      (small_content Sequence _ fa.1) (small_content Sequence _ fb.1) e in
+    (all_unique rdn_encoding rdn_fits rdn_prefix (λ x r2. tlv_some Set (all_of atv_encoding x) r2) a b fa.0 fb.0 r.0, r.1)
+
+-- ---- Validity
+
+identity : Content_unique bytes_content (λ _. ⊤)
+identity a b _ _ same = same
+
+time_prefix : Prefix_unique time_encoding time_fits
+time_prefix (Utc a) (Utc b) xs ys fa fb e =
+    let r = tlv_unique UtcTime a b xs ys (small_content UtcTime a fa.1) (small_content UtcTime b fb.1) e in
+    (ap Utc r.0, r.1)
+time_prefix (General a) (General b) xs ys fa fb e =
+    let r = tlv_unique GeneralizedTime a b xs ys (small_content GeneralizedTime a fa.1) (small_content GeneralizedTime b fb.1) e in
+    (ap General r.0, r.1)
+time_prefix (Utc a) (General b) xs ys fa fb e =
+    let tags = (identifier_unique UtcTime GeneralizedTime _ _ omega omega
+      (sym (tlv_parts UtcTime a xs) ∙ e ∙ tlv_parts GeneralizedTime b ys)).0 in
+    absurd (cc tags)
+time_prefix (General a) (Utc b) xs ys fa fb e =
+    let tags = (identifier_unique GeneralizedTime UtcTime _ _ omega omega
+      (sym (tlv_parts GeneralizedTime a xs) ∙ e ∙ tlv_parts UtcTime b ys)).0 in
+    absurd (cc tags)
+
+validity_unique : Content_unique validity_content validity_parts_fits
+validity_unique a b fa fb same =
+    let first = time_prefix a.not_before b.not_before (time_encoding a.not_after) (time_encoding b.not_after) fa.0 fb.0 same in
+    let second = time_prefix a.not_after b.not_after [] [] fa.1 fb.1
+      (append-nil (time_encoding a.not_after) ∙ first.1 ∙ sym (append-nil (time_encoding b.not_after))) in
+    let x = first.0 in
+    let y = second.0 in
+    cc (x, y)
+
+-- ---- Extensions
+
+critical_unique : (a b : Bool) (xs ys : List ℕ) →
+    critical_encoding a ++ octets_encoding xs ≡ critical_encoding b ++ octets_encoding ys →
+    (a ≡ b) × (octets_encoding xs ≡ octets_encoding ys)
+critical_unique true true xs ys e =
+    let lists : 1 ∷ 1 ∷ 255 ∷ octets_encoding xs ≡ 1 ∷ 1 ∷ 255 ∷ octets_encoding ys = e in
+    (refl, cc lists)
+critical_unique false false xs ys e = (refl, e)
+critical_unique true false xs ys e =
+    let e2 : identifier Boolean ++ (1 ∷ 255 ∷ octets_encoding xs) ≡ octets_encoding ys ++ [] = e ∙ sym (append-nil _) in
+    let tags = (identifier_unique Boolean OctetString _ _ omega omega (e2 ∙ tlv_parts OctetString ys [])).0 in
+    absurd (cc tags)
+critical_unique false true xs ys e =
+    let e2 : identifier Boolean ++ (1 ∷ 255 ∷ octets_encoding ys) ≡ octets_encoding xs ++ [] = sym e ∙ sym (append-nil _) in
+    let tags = (identifier_unique Boolean OctetString _ _ omega omega (e2 ∙ tlv_parts OctetString xs [])).0 in
+    absurd (cc tags)
+
+extension_unique : Content_unique extension_content extension_parts_fits
+extension_unique a b fa fb same =
+    let ids = oid_unique a.extn_id b.extn_id _ _ fa.0 fb.0 same in
+    let flags = critical_unique a.critical b.critical a.extn_value b.extn_value ids.1 in
+    let values = tlv_unique OctetString a.extn_value b.extn_value [] [] (small_content OctetString _ fa.1.1)
+      (small_content OctetString _ fb.1.1)
+      (append-nil (octets_encoding a.extn_value) ∙ flags.1 ∙ sym (append-nil (octets_encoding b.extn_value))) in
+    let i = ids.0 in
+    let c = flags.0 in
+    let v = values.0 in
+    cc (i, c, v)
+
+extension_prefix : Prefix_unique extension_encoding extension_fits
+extension_prefix = fixed_unique Sequence extension_content extension_parts_fits extension_unique
+
+list_prefix : Prefix_unique extension_list_encoding extension_list_fits
+list_prefix a b xs ys fa fb e =
+    let r = tlv_unique Sequence (all_of extension_encoding a) (all_of extension_encoding b) xs ys
+      (small_content Sequence _ fa.1) (small_content Sequence _ fb.1) e in
+    (all_unique extension_encoding extension_fits extension_prefix (λ x r2. tlv_some Sequence (extension_content x) r2)
+      a b fa.0 fb.0 r.0, r.1)
+
+-- ---- TbsCertificate
+
+u8_prefix : Prefix_unique u8_encoding u8_fits
+u8_prefix = fixed_unique Integer unsigned (λ it. it < 2 ^ 8) (λ a b fa fb same. unsigned_unique a b omega omega same)
+
+version_unique : (a b : Version) → version_number a ≡ version_number b → a ≡ b
+version_unique V1 V1 _ = refl
+version_unique V2 V2 _ = refl
+version_unique V3 V3 _ = refl
+version_unique V1 V2 e = absurd (cc e)
+version_unique V1 V3 e = absurd (cc e)
+version_unique V2 V1 e = absurd (cc e)
+version_unique V3 V1 e = absurd (cc e)
+version_unique V2 V3 e = absurd (omega (ap (λ o. elim o [ Some n ↦ n | None ↦ 0 ]) e))
+version_unique V3 V2 e = absurd (omega (ap (λ o. elim o [ Some n ↦ n | None ↦ 0 ]) e))
+
+serial_prefix : Prefix_unique serial_encoding serial_fits
+serial_prefix a b xs ys fa fb e =
+    let r = tlv_unique Integer a.value b.value xs ys (small_content Integer _ fa.0.1) (small_content Integer _ fb.0.1) e in
+    let v = r.0 in
+    (cc v, r.1)
+
+bit_content_unique : Content_unique bit_string_content (λ _. ⊤)
+bit_content_unique a b _ _ same = cc same
+
+not_version : (s : SerialNumber) (x : List ℕ) → NotStart (context_tag true 0) (serial_encoding s ++ x)
+not_version s x y e =
+    let tags = (identifier_unique Integer (context_tag true 0) _ y omega omega
+      (sym (tlv_parts Integer s.value x) ∙ e)).0 in
+    cc tags
+
+tags_apart : (a b : Tag) (x y : List ℕ) → tag_number a < 2 ^ 32 → tag_number b < 2 ^ 32 →
+    (tag_number a ≡ tag_number b → ⊥) → identifier a ++ x ≡ identifier b ++ y → ⊥
+tags_apart a b x y va vb other e = other (ap tag_number (identifier_unique a b x y va vb e).0)
+
+not_third : NotStart (context_tag true 3) []
+not_third x e = nil_apart (context_tag true 3) x e
+
+not_second : (z : Option (List Extension)) → NotStart (context_tag false 2) (extensions_encoding z)
+not_second None x e = nil_apart (context_tag false 2) x e
+not_second (Some z) x e =
+    let e2 : tlv (context_tag true 3) (extension_list_encoding z) ≡ identifier (context_tag false 2) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag true 3) (extension_list_encoding z) []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag true 3) (context_tag false 2) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+not_first : (y : Option (ℕ × List ℕ)) (z : Option (List Extension)) →
+    NotStart (context_tag false 1) (bits_encoding 2 y ++ extensions_encoding z)
+not_first None None x e = nil_apart (context_tag false 1) x e
+not_first None (Some z) x e =
+    let e2 : tlv (context_tag true 3) (extension_list_encoding z) ≡ identifier (context_tag false 1) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag true 3) (extension_list_encoding z) []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag true 3) (context_tag false 1) _ x omega omega (λ n. absurd (omega only (n))) e3
+not_first (Some b) z x e =
+    let e2 : tlv (context_tag false 2) (bit_string_content b) ++ extensions_encoding z
+      ≡ identifier (context_tag false 1) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag false 2) (bit_string_content b) (extensions_encoding z)) ∙ e2 in
+    tags_apart (context_tag false 2) (context_tag false 1) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+uid_prefix : (number : ℕ) → Prefix_unique (fixed_encoding (context_tag false number) bit_string_content)
+    (Fixed_fits (context_tag false number) bit_string_content bit_string_fits)
+uid_prefix number = fixed_unique (context_tag false number) bit_string_content bit_string_fits
+    (λ a b _ _ same. bit_content_unique a b tt tt same)
+
+spki_prefix : Prefix_unique spki_encoding spki_whole_fits
+spki_prefix = fixed_unique Sequence spki_content spki_fits spki_unique
+
+version_small : (x : ℕ) → u8_fits x → length (u8_encoding x) < 2 ^ 32
+version_small x f = f.1
+
+pub tbs_unique : Content_unique tbs_content tbs_parts_fits
+tbs_unique a b fa fb same =
+    let v = optional_unique (explicit_encoding 0 u8_encoding) u8_fits (context_tag true 0)
+      (explicit_unique 0 u8_encoding u8_fits u8_prefix version_small)
+      (λ x r. tlv_starts (context_tag true 0) (u8_encoding x) r)
+      (version_number a.version) (version_number b.version) _ _ fa.0 fb.0
+      (not_version a.serial_number _) (not_version b.serial_number _) same in
+    let s = serial_prefix a.serial_number b.serial_number _ _ fa.1 fb.1 v.1 in
+    let g = algorithm_whole_unique a.signature b.signature _ _ fa.2 fb.2 s.1 in
+    let i = name_prefix a.issuer b.issuer _ _ fa.3 fb.3 g.1 in
+    let d = fixed_unique Sequence validity_content validity_parts_fits validity_unique a.validity b.validity _ _
+      fa.4 fb.4 i.1 in
+    let j = name_prefix a.subject b.subject _ _ fa.5 fb.5 d.1 in
+    let k = spki_prefix a.subject_public_key_info b.subject_public_key_info _ _ fa.6 fb.6 j.1 in
+    let u1 = optional_unique _ _ (context_tag false 1) (uid_prefix 1)
+      (λ x r. tlv_starts (context_tag false 1) (bit_string_content x) r)
+      a.issuer_unique_id b.issuer_unique_id _ _ fa.7 fb.7
+      (not_first a.subject_unique_id a.extensions) (not_first b.subject_unique_id b.extensions) k.1 in
+    let u2 = optional_unique _ _ (context_tag false 2) (uid_prefix 2)
+      (λ x r. tlv_starts (context_tag false 2) (bit_string_content x) r)
+      a.subject_unique_id b.subject_unique_id _ _ fa.8 fb.8 (not_second a.extensions) (not_second b.extensions) u1.1 in
+    let x = optional_unique (explicit_encoding 3 extension_list_encoding) extension_list_fits (context_tag true 3)
+      (explicit_unique 3 extension_list_encoding extension_list_fits list_prefix (λ l f. f.1))
+      (λ y r. tlv_starts (context_tag true 3) (extension_list_encoding y) r)
+      a.extensions b.extensions [] [] fa.9 fb.9 not_third not_third
+      (append-nil (extensions_encoding a.extensions) ∙ u2.1 ∙ sym (append-nil (extensions_encoding b.extensions))) in
+    let p0 = version_unique a.version b.version v.0 in
+    let p1 = s.0 in
+    let p2 = g.0 in
+    let p3 = i.0 in
+    let p4 = d.0 in
+    let p5 = j.0 in
+    let p6 = k.0 in
+    let p7 = u1.0 in
+    let p8 = u2.0 in
+    let p9 = x.0 in
+    cc (p0, p1, p2, p3, p4, p5, p6, p7, p8, p9)
+
+pub tbs_prefix : Prefix_unique tbs_encoding tbs_fits
+tbs_prefix = fixed_unique Sequence tbs_content tbs_parts_fits tbs_unique
+
+certificate_parts_unique : Content_unique certificate_content certificate_parts_fits
+certificate_parts_unique a b fa fb same =
+    let t = tbs_prefix a.tbs_certificate b.tbs_certificate _ _ fa.0 fb.0 same in
+    let g = algorithm_whole_unique a.signature_algorithm b.signature_algorithm _ _ fa.1 fb.1 t.1 in
+    let s = bits_unique a.signature b.signature [] [] fa.2 fb.2
+      (append-nil (full_bits_encoding a.signature) ∙ g.1 ∙ sym (append-nil (full_bits_encoding b.signature))) in
+    let p0 = t.0 in
+    let p1 = g.0 in
+    let p2 = s.0 in
+    cc (p0, p1, p2)
+
+-- Two certificates with the same bytes are the same certificate.
+pub certificate_unique : (a b : Certificate) → certificate_fits a → certificate_fits b →
+    certificate_encoding a ≡ certificate_encoding b → a ≡ b
+certificate_unique a b fa fb same =
+    (fixed_unique Sequence certificate_content certificate_parts_fits certificate_parts_unique a b [] [] fa fb
+      (append-nil (certificate_encoding a) ∙ same ∙ sym (append-nil (certificate_encoding b)))).0
+
+-- The bytes of a certificate are a header, then the encoding of its TbsCertificate, which `to_der` of that
+-- TbsCertificate gives, then the algorithm and the signature. So a signature that is checked over those bytes covers
+-- every field that was read.
+pub tbs_inside : (c : Certificate) → certificate_encoding c ≡
+    (identifier Sequence ++ length_bytes (length (certificate_content c)))
+    ++ (tbs_encoding c.tbs_certificate ++ (algorithm_encoding c.signature_algorithm ++ full_bits_encoding c.signature))
+tbs_inside c = refl

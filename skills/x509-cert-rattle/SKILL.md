@@ -1,6 +1,6 @@
 ---
 name: x509-cert-rattle
-description: "Use x509-cert-rattle, the proved X.509 certificate reader and writer for Rattle, after the Rust crate `x509-cert` 0.3.2. Use when Rattle code (.rt files) has to read or write an X.509 certificate or its parts in DER (TBSCertificate, Name, Validity, extensions, BasicConstraints), when porting Rust code that uses `x509-cert`, or when a proof has to say which certificate some bytes stand for. It does not verify certificates. For research only: it has had no audit."
+description: "Use x509-cert-rattle, the proved X.509 certificate reader and writer for Rattle, after the Rust crate `x509-cert` 0.3.2. Use when Rattle code (.rt files) has to read or write an X.509 certificate or its parts in DER (TBSCertificate, Name, Validity, extensions such as SubjectAltName, KeyUsage, BasicConstraints, AuthorityKeyIdentifier, AuthorityInfoAccess), when porting Rust code that uses `x509-cert`, or when a proof has to say which certificate some bytes stand for. It does not verify certificates. For research only: it has had no audit."
 license: GPL-3.0-only
 ---
 
@@ -18,8 +18,10 @@ written out. Your own proofs can build on that.
   code that only calls `from_der` as validation.
 - Nobody has audited the code, and Rattle is a research preview. Say so if the user wants it for production.
 - The kind of an error is only tested against the crate, not proved.
-- KeyUsage, SubjectAltName, AuthorityKeyIdentifier and the other extensions are missing; their `extn_value` bytes can
-  be parsed with `der` by hand.
+- CRLDistributionPoints, CertificatePolicies, NameConstraints and the other extensions not listed below are missing;
+  their `extn_value` bytes can be parsed with `der` by hand. A `GeneralName` that is an x400Address or an
+  ediPartyName is refused.
+- Nothing matches a host name against a dNSName. Reading SubjectAltName gives the names; comparing them is up to you.
 
 ## Set up
 
@@ -51,9 +53,12 @@ use x509::{BasicConstraints, Certificate, Version};
 
 let cert = Certificate::from_der(bytes)?;               // the whole input, or an error
 let tbs = &cert.tbs_certificate;
-for extension in tbs.extensions.as_ref().unwrap() {     // None when the certificate has no extensions
-    if extension.extn_id.as_bytes() == basic_id.as_bytes() {
-        let basic = BasicConstraints::from_der(extension.extn_value.as_bytes())?;
+if let Some(e) = tbs.get_extension(&basic_id)? {        // an error if the OID is there twice
+    let basic = BasicConstraints::from_der(e.extn_value.as_bytes())?;
+}
+if let Some(e) = tbs.get_extension(&san_id)? {          // 2.5.29.17
+    for name in &SubjectAltName::from_der(e.extn_value.as_bytes())? {
+        if let GeneralName::DnsName(dns) = name { /* dns.as_bytes() */ }
     }
 }
 let again = cert.to_der()?;                             // the same bytes
@@ -66,7 +71,12 @@ let again = cert.to_der()?;                             // the same bytes
 - **Times:** `Validity { not_before, not_after }`, each `Time::Utc(UtcTime)` or `Time::General(GeneralizedTime)`.
 - **Extensions:** `Extension { extn_id, critical: bool, extn_value: OctetStringRef }`, `BasicConstraints { ca,
   path_len_constraint: Option<u8> }`, `SubjectKeyIdentifier` (an `OctetStringRef`), `ExtendedKeyUsage`
-  (`Vec<ObjectIdentifier>`).
+  (`Vec<ObjectIdentifier>`), `KeyUsage { bits: BitStringRef }` with `contains(KeyUsage::KEY_CERT_SIGN)`,
+  `AuthorityKeyIdentifier { key_identifier, authority_cert_issuer, authority_cert_serial_number }` (all `Option`),
+  `AuthorityInfoAccessSyntax` (`Vec<AccessDescription { access_method, access_location }>`).
+- **GeneralName:** `OtherName(OtherName { type_id, value })`, `Rfc822Name`, `DnsName`, `UniformResourceIdentifier`
+  (each an `Ia5StringRef`), `DirectoryName(Name)`, `IpAddress(OctetStringRef)`, `RegisteredId(ObjectIdentifier)`.
+  `SubjectAltName` and `IssuerAltName` are `Vec<GeneralName>`.
 - `ObjectIdentifier` has no `==`: compare `as_bytes()`.
 - Most values borrow from the input; only OIDs, `Vec` and `SetOfVec` own memory.
 
@@ -74,8 +84,13 @@ let again = cert.to_der()?;                             // the same bytes
 
 In a contract, `Rattle.x509.specs` has the definitions: `certificate_encoding`, `tbs_encoding`, `tbs_content`,
 `name_encoding`, `validity_encoding`, `extension_encoding`, `extension_content`, `basic_encoding`,
-`critical_encoding`, `version_encoding`, with a `_fits` beside each. `Rattle.x509.specs.Lemmas.Defaults` has
-`v1_absent`, `false_absent` and `plain_extension`, which say that a DEFAULT takes no bytes.
+`critical_encoding`, `version_encoding`, `gn_encoding`, `general_names_encoding`, `key_usage_encoding`,
+`aki_encoding`, `ad_encoding`, with a `_fits` beside each. `Rattle.x509.specs.Lemmas.Defaults` has `v1_absent`,
+`false_absent` and `plain_extension`, which say that a DEFAULT takes no bytes. `Rattle.x509.specs.Lemmas.Unique` has
+`certificate_unique` (two certificates with the same bytes are equal) and `tbs_inside` (a certificate's bytes are its
+header, then the encoding of its TBSCertificate, then the rest): with them, a proof can say that the bytes a signature
+is checked over are `to_der` of the `TbsCertificate` that was read. `get_extension`'s clauses use
+`specs.matching id (specs.listed extensions)`, the list of extensions with that OID.
 
 After `let r = Certificate::from_der(bytes)`, the goal's facts say: with `Ok it`, `fits it` and `bytes ≡ encoding it`,
 and every other value with that encoding is `it`; with `Err`, no value fitting has that encoding. Don't unfold `tlv`;

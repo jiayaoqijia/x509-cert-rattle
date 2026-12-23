@@ -1,0 +1,589 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- OtherName and GeneralName
+
+from RattleGenerated.Prelude use ThisTarget
+mod Names ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Result, Some, false, true, inl, inr, ⊤
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use Small, explicit_encoding, tlv
+from Rattle.der.types use Tag
+from Rattle.spki.specs use any_encoding, oid_encoding, oid_fits
+from Rattle.spki.specs use any_fits as value_fits
+from Rattle.x509.specs use other_content, other_fits
+from Rattle.x509.specs use name_encoding, name_fits
+from Rattle.der.specs use all_ia5, oid_ok
+from Rattle.x509.specs.Lemmas.Names use other_unique
+from Rattle.x509.specs use Name, gn_content, gn_encoding, gn_fits, gn_kind, gn_parts_fits, gn_tag, kind_of
+from Rattle.der.specs use None_fits, Only, Reads, context_tag
+from Rattle.der.types use
+    Application, BitString, BmpString, Boolean, ContextSpecific, Enumerated, GeneralString, GeneralizedTime, Ia5String, Integer,
+    Null, NumericString, ObjectIdentifier, OctetString, PrintableString, Private, Real, RelativeOid, Sequence, Set,
+    TeletexString, UtcTime, Utf8String, VideotexString, VisibleString
+from Rattle.x509.types use
+    DirectoryName, DnsName, GeneralName, IpAddress, OtherName, RegisteredId, Rfc822Name, UniformResourceIdentifier
+from native.List use length-append
+from std.List use append_assoc
+from Rattle.x509.types use OtherName-Type
+from native.List use length
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A value that was written was appended, since it was short enough.
+appended : {A E : Type 0} (r : Result A E) (old new bytes : List ℕ) →
+    ((it : A) → r ≡ Ok it → (new ≡ old ++ bytes) × (length bytes < 2 ^ 32)) →
+    ((error : E) → r ≡ Err error → (new ≡ old) × (2 ^ 32 ≤ length bytes)) → length bytes < 2 ^ 32 →
+    new ≡ old ++ bytes
+appended (Ok it) old new bytes ok _ _ = (ok it refl).0
+appended (Err error) old new bytes _ failed small = absurd (omega only (small, (failed error refl).1))
+
+-- The same, for a writer whose result says only where it appended
+pub written : {A E : Type 0} (r : Result A E) (old new bytes : List ℕ) →
+    ((it : A) → r ≡ Ok it → new ≡ old ++ bytes) →
+    ((error : E) → r ≡ Err error → (new ≡ old) × (2 ^ 32 ≤ length bytes)) → length bytes < 2 ^ 32 →
+    new ≡ old ++ bytes
+written (Ok it) old new bytes ok _ _ = ok it refl
+written (Err error) old new bytes _ failed small = absurd (omega only (small, (failed error refl).1))
+
+pub impl-EncodeValue-for-OtherName-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-OtherName-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-OtherName-a-encode_value-returns known =
+    let a = known.args.self.now in
+    let x = oid_encoding a.type_id in
+    let y = explicit_encoding 0 any_encoding a.value in
+    let small : length (x ++ y) < 2 ^ 32 = known.requires in
+    let sizes = length-append x y in
+    let first = appended known.encode.result known.args.out.old known.borrow-encode.new x known.encode.ensures.ok
+      known.encode.ensures.error (omega only (small, sizes)) in
+    let second = written known.encode_explicit.result known.borrow-encode.new known.args.out.new y
+      known.encode_explicit.ensures.ok known.encode_explicit.ensures.error (omega only (small, sizes)) in
+    second ∙ ap (λ o. o ++ y) first ∙ append_assoc known.args.out.old x y
+
+-- The fields of an OtherName that was read
+pub other_read : (content t : List ℕ) (v : Tag × List ℕ) (it : OtherName-Type) → it.type_id ≡ t → it.value ≡ v →
+    oid_fits t → value_fits v → length content < 2 ^ 32 → content ≡ oid_encoding t ++ explicit_encoding 0 any_encoding v →
+    other_fits it × (content ≡ other_content it)
+other_read content t v it oid_is value_is oid_fit value_fit small same =
+    let whole : content ≡ other_content it =
+      same ∙ ap (λ o. oid_encoding o ++ explicit_encoding 0 any_encoding v) (sym oid_is)
+      ∙ ap (λ p. oid_encoding it.type_id ++ explicit_encoding 0 any_encoding p) (sym value_is) in
+    let a : oid_fits it.type_id = subst oid_fits (sym oid_is) oid_fit in
+    let b : value_fits it.value = subst value_fits (sym value_is) value_fit in
+    let c : Small (other_content it) = subst Small whole small in
+    ((a, b, c), whole)
+
+pub impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-decode_explicit {𝓁} :
+    needs.impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-decode_explicit-goal {𝓁}
+impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-decode_explicit known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let r0 = known.in_ok-reader.field-0 in
+    let tail = explicit_encoding 0 any_encoding it.value in
+    let start : r0 ≡ oid_encoding it.type_id ++ tail = known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+    let rest = (known.decode-type_id.ensures.only known.in_ok-type_id.field-0 known.in_ok-type_id.is it.type_id tail
+      fits.0 start).1 in
+    let m = known.decode_explicit.ensures.missing known.in_err-decode_explicit.field-0 known.in_err-decode_explicit.is in
+    m.1 it.value [] fits.1 (rest ∙ sym (append-nil tail))
+}
+
+pub impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-finish {𝓁} :
+    needs.impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-finish-goal {𝓁}
+impl-DecodeValue-a-for-OtherName-a-decode_value-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  missing = λ _ _ it fits same.
+    let r0 = known.in_ok-reader.field-0 in
+    let tail = explicit_encoding 0 any_encoding it.value in
+    let start : r0 ≡ oid_encoding it.type_id ++ tail = known.new-reader.ensures.ok r0 known.in_ok-reader.is ∙ same in
+    let rest = (known.decode-type_id.ensures.only known.in_ok-type_id.field-0 known.in_ok-type_id.is it.type_id tail
+      fits.0 start).1 in
+    let only = known.decode_explicit.ensures.only known.in-Some.field-0
+      (known.in_ok-decode_explicit.is ∙ ap Ok known.in-Some.is) it.value [] fits.1 (rest ∙ sym (append-nil tail)) in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is only.1
+}
+
+pub impl-DecodeValue-a-for-OtherName-a-decode_value-returns {𝓁} :
+    needs.impl-DecodeValue-a-for-OtherName-a-decode_value-returns-goal {𝓁}
+impl-DecodeValue-a-for-OtherName-a-decode_value-returns known = record {
+  missing = λ _ is. absurd (cc is);
+  found = λ it is.
+    let t = known.in_ok-type_id.field-0 in
+    let v = known.in-Some.field-0 in
+    let oid_is : it.type_id ≡ t = cc is in
+    let value_is : it.value ≡ v = cc is in
+    let found = known.decode-type_id.ensures.found t known.in_ok-type_id.is in
+    let some = known.decode_explicit.ensures.found v (known.in_ok-decode_explicit.is ∙ ap Ok known.in-Some.is) in
+    let finished = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let r0_is : known.args.content.now ≡ known.in_ok-reader.field-0 =
+      sym (known.new-reader.ensures.ok known.in_ok-reader.field-0 known.in_ok-reader.is) in
+    let small : length known.args.content.now < 2 ^ 32 = omega only (known.if-len.is, known.len.ensures.value) in
+    let e = explicit_encoding 0 any_encoding v in
+    let tail : known.borrow-decode.new ≡ e = some.1 ∙ ap (λ r. e ++ r) finished ∙ append-nil e in
+    other_read known.args.content.now t v it oid_is value_is found.0 some.0 small
+      (r0_is ∙ found.1 ∙ ap (λ r. oid_encoding t ++ r) tail)
+}
+
+-- ---- GeneralName
+
+-- Each choice's tag and content are those of a value of any tag.
+pub gn_any_fits : (x : GeneralName) → gn_fits x → value_fits (gn_tag x , gn_content x)
+gn_any_fits (OtherName _) fits = (omega, fits.1)
+gn_any_fits (Rfc822Name _) fits = (omega, fits.1)
+gn_any_fits (DnsName _) fits = (omega, fits.1)
+gn_any_fits (DirectoryName _) fits = (omega, fits.1)
+gn_any_fits (UniformResourceIdentifier _) fits = (omega, fits.1)
+gn_any_fits (IpAddress _) fits = (omega, fits.1)
+gn_any_fits (RegisteredId _) fits = (omega, fits.1)
+
+-- The kind of each choice's tag is below 7.
+pub kind_small : (x : GeneralName) → gn_kind (gn_tag x) < 7
+kind_small (OtherName _) = omega
+kind_small (Rfc822Name _) = omega
+kind_small (DnsName _) = omega
+kind_small (DirectoryName _) = omega
+kind_small (UniformResourceIdentifier _) = omega
+kind_small (IpAddress _) = omega
+kind_small (RegisteredId _) = omega
+
+-- A tag of a kind below 7 is the context-specific tag of that kind.
+pub tag_of : (t : Tag) (c : Bool) (m k : ℕ) → k < 7 → ((d : Bool) (n : ℕ) → kind_of d n ≡ k → (d ≡ c) × (n ≡ m)) →
+    gn_kind t ≡ k → t ≡ context_tag c m
+tag_of (ContextSpecific d n) c m k lt h e = let r = h d n.field-0 e in cc (r.0, r.1)
+tag_of (Application d n) c m k lt h e = absurd omega
+tag_of (Private d n) c m k lt h e = absurd omega
+tag_of Boolean c m k lt h e = absurd omega
+tag_of Integer c m k lt h e = absurd omega
+tag_of BitString c m k lt h e = absurd omega
+tag_of OctetString c m k lt h e = absurd omega
+tag_of Null c m k lt h e = absurd omega
+tag_of ObjectIdentifier c m k lt h e = absurd omega
+tag_of Real c m k lt h e = absurd omega
+tag_of Enumerated c m k lt h e = absurd omega
+tag_of Utf8String c m k lt h e = absurd omega
+tag_of RelativeOid c m k lt h e = absurd omega
+tag_of Sequence c m k lt h e = absurd omega
+tag_of Set c m k lt h e = absurd omega
+tag_of NumericString c m k lt h e = absurd omega
+tag_of PrintableString c m k lt h e = absurd omega
+tag_of TeletexString c m k lt h e = absurd omega
+tag_of VideotexString c m k lt h e = absurd omega
+tag_of Ia5String c m k lt h e = absurd omega
+tag_of UtcTime c m k lt h e = absurd omega
+tag_of GeneralizedTime c m k lt h e = absurd omega
+tag_of VisibleString c m k lt h e = absurd omega
+tag_of GeneralString c m k lt h e = absurd omega
+tag_of BmpString c m k lt h e = absurd omega
+
+pub kind_0 : (d : Bool) (n : ℕ) → kind_of d n ≡ 0 → (d ≡ true) × (n ≡ 0)
+kind_0 true n e = (refl, grind)
+kind_0 false n e = absurd grind
+
+pub is_0 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 0 → (y : OtherName-Type) × (x ≡ OtherName y)
+is_0 (OtherName y) _ = (y, refl)
+is_0 (Rfc822Name _) e = absurd omega
+is_0 (DnsName _) e = absurd omega
+is_0 (DirectoryName _) e = absurd omega
+is_0 (UniformResourceIdentifier _) e = absurd omega
+is_0 (IpAddress _) e = absurd omega
+is_0 (RegisteredId _) e = absurd omega
+
+pub kind_1 : (d : Bool) (n : ℕ) → kind_of d n ≡ 1 → (d ≡ false) × (n ≡ 1)
+kind_1 false n e = (refl, grind)
+kind_1 true n e = absurd grind
+
+pub is_1 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 1 → (y : List ℕ) × (x ≡ Rfc822Name y)
+is_1 (OtherName _) e = absurd omega
+is_1 (Rfc822Name y) _ = (y, refl)
+is_1 (DnsName _) e = absurd omega
+is_1 (DirectoryName _) e = absurd omega
+is_1 (UniformResourceIdentifier _) e = absurd omega
+is_1 (IpAddress _) e = absurd omega
+is_1 (RegisteredId _) e = absurd omega
+
+pub kind_2 : (d : Bool) (n : ℕ) → kind_of d n ≡ 2 → (d ≡ false) × (n ≡ 2)
+kind_2 false n e = (refl, grind)
+kind_2 true n e = absurd grind
+
+pub is_2 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 2 → (y : List ℕ) × (x ≡ DnsName y)
+is_2 (OtherName _) e = absurd omega
+is_2 (Rfc822Name _) e = absurd omega
+is_2 (DnsName y) _ = (y, refl)
+is_2 (DirectoryName _) e = absurd omega
+is_2 (UniformResourceIdentifier _) e = absurd omega
+is_2 (IpAddress _) e = absurd omega
+is_2 (RegisteredId _) e = absurd omega
+
+pub kind_3 : (d : Bool) (n : ℕ) → kind_of d n ≡ 3 → (d ≡ true) × (n ≡ 4)
+kind_3 true n e = (refl, grind)
+kind_3 false n e = absurd grind
+
+pub is_3 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 3 → (y : Name) × (x ≡ DirectoryName y)
+is_3 (OtherName _) e = absurd omega
+is_3 (Rfc822Name _) e = absurd omega
+is_3 (DnsName _) e = absurd omega
+is_3 (DirectoryName y) _ = (y, refl)
+is_3 (UniformResourceIdentifier _) e = absurd omega
+is_3 (IpAddress _) e = absurd omega
+is_3 (RegisteredId _) e = absurd omega
+
+pub kind_4 : (d : Bool) (n : ℕ) → kind_of d n ≡ 4 → (d ≡ false) × (n ≡ 6)
+kind_4 false n e = (refl, grind)
+kind_4 true n e = absurd grind
+
+pub is_4 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 4 → (y : List ℕ) × (x ≡ UniformResourceIdentifier y)
+is_4 (OtherName _) e = absurd omega
+is_4 (Rfc822Name _) e = absurd omega
+is_4 (DnsName _) e = absurd omega
+is_4 (DirectoryName _) e = absurd omega
+is_4 (UniformResourceIdentifier y) _ = (y, refl)
+is_4 (IpAddress _) e = absurd omega
+is_4 (RegisteredId _) e = absurd omega
+
+pub kind_5 : (d : Bool) (n : ℕ) → kind_of d n ≡ 5 → (d ≡ false) × (n ≡ 7)
+kind_5 false n e = (refl, grind)
+kind_5 true n e = absurd grind
+
+pub is_5 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 5 → (y : List ℕ) × (x ≡ IpAddress y)
+is_5 (OtherName _) e = absurd omega
+is_5 (Rfc822Name _) e = absurd omega
+is_5 (DnsName _) e = absurd omega
+is_5 (DirectoryName _) e = absurd omega
+is_5 (UniformResourceIdentifier _) e = absurd omega
+is_5 (IpAddress y) _ = (y, refl)
+is_5 (RegisteredId _) e = absurd omega
+
+pub kind_6 : (d : Bool) (n : ℕ) → kind_of d n ≡ 6 → (d ≡ false) × (n ≡ 8)
+kind_6 false n e = (refl, grind)
+kind_6 true n e = absurd grind
+
+pub is_6 : (x : GeneralName) → gn_kind (gn_tag x) ≡ 6 → (y : List ℕ) × (x ≡ RegisteredId y)
+is_6 (OtherName _) e = absurd omega
+is_6 (Rfc822Name _) e = absurd omega
+is_6 (DnsName _) e = absurd omega
+is_6 (DirectoryName _) e = absurd omega
+is_6 (UniformResourceIdentifier _) e = absurd omega
+is_6 (IpAddress _) e = absurd omega
+is_6 (RegisteredId y) _ = (y, refl)
+
+-- What any value that the input begins with is
+pub same_any : (old new : List ℕ) (a : Tag × List ℕ) → Only any_encoding value_fits old a new →
+    (x : GeneralName) (rest : List ℕ) → gn_fits x → old ≡ gn_encoding x ++ rest →
+    (a ≡ (gn_tag x , gn_content x)) × (new ≡ rest)
+same_any old new a only x rest fits same = only (gn_tag x , gn_content x) rest (gn_any_fits x fits) same
+
+-- No choice is of a kind of 7 or more.
+pub arm_none : (old new : List ℕ) (a : Tag × List ℕ) → Only any_encoding value_fits old a new → 7 ≤ gn_kind a.0 →
+    None_fits gn_encoding gn_fits old
+arm_none old new a only big x rest fits same =
+    let s = same_any old new a only x rest fits same in
+    let tags : a.0 ≡ gn_tag x = ap (λ p. p.0) s.0 in
+    let small = kind_small x in
+    let k : gn_kind a.0 ≡ gn_kind (gn_tag x) = ap gn_kind tags in
+    omega only (big, small, k)
+
+-- When the value of the choice can't be read
+pub arm_missing : {A : Type 0} (K : A → GeneralName) (c : A → List ℕ) (pf : A → Type 0) (k : ℕ)
+    (old new content : List ℕ) (a : Tag × List ℕ) →
+    ((y : A) → gn_content (K y) ≡ c y) → ((y : A) → gn_parts_fits (K y) → pf y) →
+    ((x : GeneralName) → gn_kind (gn_tag x) ≡ k → (y : A) × (x ≡ K y)) →
+    Only any_encoding value_fits old a new → gn_kind a.0 ≡ k → content ≡ a.1 →
+    ((y : A) → pf y → content ≡ c y → ⊥) →
+    None_fits gn_encoding gn_fits old
+arm_missing K c pf k old new content a cy py is only hk ca miss x rest fits same =
+    let s = same_any old new a only x rest fits same in
+    let tags : a.0 ≡ gn_tag x = ap (λ p. p.0) s.0 in
+    let w = is x (sym (ap gn_kind tags) ∙ hk) in
+    let xs : x ≡ K w.0 = w.1 in
+    let contents : a.1 ≡ gn_content x = ap (λ p. p.1) s.0 in
+    miss w.0 (py w.0 (subst gn_parts_fits xs fits.0)) (ca ∙ contents ∙ ap gn_content xs ∙ cy w.0)
+
+-- When it can
+pub arm_only : {A : Type 0} (K : A → GeneralName) (c : A → List ℕ) (pf : A → Type 0) (k : ℕ)
+    (old new content : List ℕ) (a : Tag × List ℕ) →
+    ((y : A) → gn_content (K y) ≡ c y) → ((y : A) → gn_parts_fits (K y) → pf y) →
+    ((x : GeneralName) → gn_kind (gn_tag x) ≡ k → (y : A) × (x ≡ K y)) →
+    Only any_encoding value_fits old a new → gn_kind a.0 ≡ k → content ≡ a.1 →
+    (v : A) → ((y : A) → pf y → content ≡ c y → v ≡ y) →
+    Only gn_encoding gn_fits old (K v) new
+arm_only K c pf k old new content a cy py is only hk ca v unique x rest fits same =
+    let s = same_any old new a only x rest fits same in
+    let tags : a.0 ≡ gn_tag x = ap (λ p. p.0) s.0 in
+    let w = is x (sym (ap gn_kind tags) ∙ hk) in
+    let xs : x ≡ K w.0 = w.1 in
+    let contents : a.1 ≡ gn_content x = ap (λ p. p.1) s.0 in
+    let vy = unique w.0 (py w.0 (subst gn_parts_fits xs fits.0)) (ca ∙ contents ∙ ap gn_content xs ∙ cy w.0) in
+    (ap K vy ∙ sym xs , s.1)
+
+pub arm_found : {A : Type 0} (K : A → GeneralName) (c : A → List ℕ) (old new content : List ℕ) (a : Tag × List ℕ)
+    (v : A) → gn_content (K v) ≡ c v → Reads any_encoding value_fits old a new → a.0 ≡ gn_tag (K v) → content ≡ a.1 →
+    content ≡ c v → gn_parts_fits (K v) → Reads gn_encoding gn_fits old (K v) new
+arm_found K c old new content a v cy read tag ca cv parts =
+    let inner : a.1 ≡ gn_content (K v) = sym ca ∙ cv ∙ sym cy in
+    let enc : any_encoding a ≡ gn_encoding (K v) =
+      ap (λ t. tlv t a.1) tag ∙ ap (λ b. tlv (gn_tag (K v)) b) inner in
+    let small : Small (gn_encoding (K v)) = subst Small enc read.0.1 in
+    ((parts , small) , read.1 ∙ ap (λ e. e ++ new) enc)
+
+-- ---- Answers for GeneralName's decode
+
+pub gn_err_any {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-any-goal {𝓁}
+gn_err_any known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ x rest fits same.
+    (known.decode-any.ensures.missing known.in_err-any.field-0 known.in_err-any.is).1 (gn_tag x , gn_content x) rest
+      (gn_any_fits x fits) same)
+}
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-any {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-any-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-any = gn_err_any
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 0 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_0.is in
+    let dmiss = known.decode_value.ensures.missing known.in_err-decode_value.field-0 known.in_err-decode_value.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing OtherName other_content other_fits 0 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_0 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-2 {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-2-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-2 known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 1 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_1.is in
+    let dmiss = known.decode_value-in_1.ensures.missing known.in_err-decode_value-2.field-0 known.in_err-decode_value-2.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing Rfc822Name (λ y. y) (λ y. all_ia5 y ≡ true) 1 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_1 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-3 {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-3-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-3 known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 2 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_2.is in
+    let dmiss = known.decode_value-in_2.ensures.missing known.in_err-decode_value-3.field-0 known.in_err-decode_value-3.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing DnsName (λ y. y) (λ y. all_ia5 y ≡ true) 2 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_2 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-from_der {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-from_der-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-from_der known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 3 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_3.is in
+    let dmiss = known.from_der.ensures.missing known.in_err-from_der.field-0 known.in_err-from_der.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing DirectoryName name_encoding name_fits 3 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_3 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-4 {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-4-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-4 known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 4 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_4.is in
+    let dmiss = known.decode_value-in_4.ensures.missing known.in_err-decode_value-4.field-0 known.in_err-decode_value-4.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing UniformResourceIdentifier (λ y. y) (λ y. all_ia5 y ≡ true) 4 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_4 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-6 {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-6-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns-in_err-decode_value-6 known =
+    let a = known.in_ok-any.field-0 in
+    let hk : gn_kind a.0 ≡ 6 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ known.in_6.is in
+    let dmiss = known.decode_value-in_6.ensures.missing known.in_err-decode_value-6.field-0 known.in_err-decode_value-6.is in
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader,
+        arm_missing RegisteredId (λ y. y) (λ y. oid_ok y ≡ true) 6 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_6 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value (λ y py e. dmiss y py e))
+    }
+
+pub impl-Decode-a-for-GeneralName-a-decode-returns {𝓁} : needs.impl-Decode-a-for-GeneralName-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-GeneralName-a-decode-returns known =
+  let a = known.in_ok-any.field-0 in
+  record {
+    missing = λ _ is. absurd (cc is);
+    found = λ it is. elim known.match-kind.branch [
+      inl way ↦
+        let v = way.in_ok-decode_value.field-0 in
+        let isok = way.in_ok-decode_value.is in
+        let fd = way.decode_value.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 0 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_0.is in
+        let named : it ≡ OtherName v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (OtherName v) = tag_of a.0 true 0 0 omega kind_0 hk in
+        let r = arm_found OtherName other_content known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (OtherName v) n) (sym known.end-reader) r)
+      | inr (inl way) ↦
+        let v = way.in_ok-decode_value-2.field-0 in
+        let isok = way.in_ok-decode_value-2.is in
+        let fd = way.decode_value-in_1.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 1 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_1.is in
+        let named : it ≡ Rfc822Name v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (Rfc822Name v) = tag_of a.0 false 1 1 omega kind_1 hk in
+        let r = arm_found Rfc822Name (λ y. y) known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (Rfc822Name v) n) (sym known.end-reader) r)
+      | inr (inr (inl way)) ↦
+        let v = way.in_ok-decode_value-3.field-0 in
+        let isok = way.in_ok-decode_value-3.is in
+        let fd = way.decode_value-in_2.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 2 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_2.is in
+        let named : it ≡ DnsName v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (DnsName v) = tag_of a.0 false 2 2 omega kind_2 hk in
+        let r = arm_found DnsName (λ y. y) known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (DnsName v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inl way))) ↦
+        let v = way.in_ok-from_der.field-0 in
+        let isok = way.in_ok-from_der.is in
+        let fd = way.from_der.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 3 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_3.is in
+        let named : it ≡ DirectoryName v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (DirectoryName v) = tag_of a.0 true 4 3 omega kind_3 hk in
+        let r = arm_found DirectoryName name_encoding known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (DirectoryName v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inl way)))) ↦
+        let v = way.in_ok-decode_value-4.field-0 in
+        let isok = way.in_ok-decode_value-4.is in
+        let fd = way.decode_value-in_4.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 4 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_4.is in
+        let named : it ≡ UniformResourceIdentifier v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (UniformResourceIdentifier v) = tag_of a.0 false 6 4 omega kind_4 hk in
+        let r = arm_found UniformResourceIdentifier (λ y. y) known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (UniformResourceIdentifier v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+        let v = way.in_ok-decode_value-5.field-0 in
+        let isok = way.in_ok-decode_value-5.is in
+        let fd = way.decode_value-in_5.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 5 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_5.is in
+        let named : it ≡ IpAddress v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (IpAddress v) = tag_of a.0 false 7 5 omega kind_5 hk in
+        let r = arm_found IpAddress (λ y. y) known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (IpAddress v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inr (inr way))))) ↦
+        let v = way.in_ok-decode_value-6.field-0 in
+        let isok = way.in_ok-decode_value-6.is in
+        let fd = way.decode_value-in_6.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 6 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_6.is in
+        let named : it ≡ RegisteredId v = cc (is, way.name-is) in
+        let tag : a.0 ≡ gn_tag (RegisteredId v) = tag_of a.0 false 8 6 omega kind_6 hk in
+        let r = arm_found RegisteredId (λ y. y) known.args.reader.old known.borrow-decode.new known.value-content.result.now a v refl
+          (known.decode-any.ensures.found a known.in_ok-any.is) tag known.value-content.ensures.value fd.1 fd.0 in
+        subst (λ x. Reads gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Reads gn_encoding gn_fits known.args.reader.old (RegisteredId v) n) (sym known.end-reader) r)
+      ];
+    only = λ it is. elim known.match-kind.branch [
+      inl way ↦
+        let v = way.in_ok-decode_value.field-0 in
+        let isok = way.in_ok-decode_value.is in
+        let fd = way.decode_value.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 0 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_0.is in
+        let named : it ≡ OtherName v = cc (is, way.name-is) in
+        let r = arm_only OtherName other_content other_fits 0 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_0 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. other_unique v y fd.0 py (sym fd.1 ∙ e)) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (OtherName v) n) (sym known.end-reader) r)
+      | inr (inl way) ↦
+        let v = way.in_ok-decode_value-2.field-0 in
+        let isok = way.in_ok-decode_value-2.is in
+        let fd = way.decode_value-in_1.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 1 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_1.is in
+        let named : it ≡ Rfc822Name v = cc (is, way.name-is) in
+        let r = arm_only Rfc822Name (λ y. y) (λ y. all_ia5 y ≡ true) 1 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_1 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. sym fd.1 ∙ e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (Rfc822Name v) n) (sym known.end-reader) r)
+      | inr (inr (inl way)) ↦
+        let v = way.in_ok-decode_value-3.field-0 in
+        let isok = way.in_ok-decode_value-3.is in
+        let fd = way.decode_value-in_2.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 2 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_2.is in
+        let named : it ≡ DnsName v = cc (is, way.name-is) in
+        let r = arm_only DnsName (λ y. y) (λ y. all_ia5 y ≡ true) 2 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_2 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. sym fd.1 ∙ e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (DnsName v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inl way))) ↦
+        let v = way.in_ok-from_der.field-0 in
+        let isok = way.in_ok-from_der.is in
+        let fd = way.from_der.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 3 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_3.is in
+        let named : it ≡ DirectoryName v = cc (is, way.name-is) in
+        let r = arm_only DirectoryName name_encoding name_fits 3 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_3 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. way.from_der.ensures.only v isok y py e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (DirectoryName v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inl way)))) ↦
+        let v = way.in_ok-decode_value-4.field-0 in
+        let isok = way.in_ok-decode_value-4.is in
+        let fd = way.decode_value-in_4.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 4 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_4.is in
+        let named : it ≡ UniformResourceIdentifier v = cc (is, way.name-is) in
+        let r = arm_only UniformResourceIdentifier (λ y. y) (λ y. all_ia5 y ≡ true) 4 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_4 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. sym fd.1 ∙ e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (UniformResourceIdentifier v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+        let v = way.in_ok-decode_value-5.field-0 in
+        let isok = way.in_ok-decode_value-5.is in
+        let fd = way.decode_value-in_5.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 5 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_5.is in
+        let named : it ≡ IpAddress v = cc (is, way.name-is) in
+        let r = arm_only IpAddress (λ y. y) (λ _. ⊤) 5 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_5 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. sym fd.1 ∙ e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (IpAddress v) n) (sym known.end-reader) r)
+      | inr (inr (inr (inr (inr (inr way))))) ↦
+        let v = way.in_ok-decode_value-6.field-0 in
+        let isok = way.in_ok-decode_value-6.is in
+        let fd = way.decode_value-in_6.ensures.found v isok in
+        let hk : gn_kind a.0 ≡ 6 = sym (ap gn_kind known.tag.ensures.value) ∙ sym known.kind.ensures.value ∙ way.in_6.is in
+        let named : it ≡ RegisteredId v = cc (is, way.name-is) in
+        let r = arm_only RegisteredId (λ y. y) (λ y. oid_ok y ≡ true) 6 known.args.reader.old known.borrow-decode.new known.value-content.result.now a
+          (λ y. refl) (λ y f. f) is_6 (known.decode-any.ensures.only a known.in_ok-any.is) hk
+          known.value-content.ensures.value v (λ y py e. sym fd.1 ∙ e) in
+        subst (λ x. Only gn_encoding gn_fits known.args.reader.old x known.args.reader.new) (sym named)
+          (subst (λ n. Only gn_encoding gn_fits known.args.reader.old (RegisteredId v) n) (sym known.end-reader) r)
+      ]
+  }
