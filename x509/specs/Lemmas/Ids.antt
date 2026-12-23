@@ -1,0 +1,33 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Comparing object identifiers byte by byte, and finding extensions
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, true, ◌&&◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.x509.specs use listed, matching, opt_list, same_id
+from Rattle.x509.types use Extension
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same_id_lengths : (xs ys : List ℕ) → (length xs ≡ length ys → ⊥) → same_id xs ys ≡ false
+same_id_lengths [] [] ne = absurd (ne refl)
+same_id_lengths [] (_ ∷ _) _ = refl
+same_id_lengths (_ ∷ _) [] _ = refl
+same_id_lengths (x ∷ xs) (y ∷ ys) ne =
+    let rest = same_id_lengths xs ys (λ e. ne (ap suc e)) in
+    grind (rest)
+
+pub same_id_step : (xs ys : List ℕ) (i x y : ℕ) → get_elem? xs i ≡ Some x → get_elem? ys i ≡ Some y →
+    same_id (drop i xs) (drop i ys) ≡ (eqb x y && same_id (drop (i + 1) xs) (drop (i + 1) ys))
+same_id_step xs ys i x y ex ey = ap (λ l. same_id l (drop i ys)) (drop_next xs i ex) ∙ ap (λ l. same_id (x ∷ drop (i + 1) xs) l) (drop_next ys i ey)
+
+pub same_id_end : (xs ys : List ℕ) (i : ℕ) → length xs ≤ i → length ys ≤ i → same_id (drop i xs) (drop i ys) ≡ true
+same_id_end xs ys i lx ly = ap (λ l. same_id l (drop i ys)) (drop_of_length-le xs lx) ∙ ap (λ l. same_id [] l) (drop_of_length-le ys ly)
+
+-- The extensions of the type are a list that was matched so far, then the rest.
+pub matching_append : (id : List ℕ) (xs ys : List Extension) → matching id (xs ++ ys) ≡ matching id xs ++ matching id ys
+matching_append id [] ys = refl
+matching_append id (e ∷ xs) ys = grind (matching_append id xs ys)

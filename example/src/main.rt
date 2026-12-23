@@ -12,13 +12,28 @@ use der::{
     SetOfVec, Tag, UtcTime,
 };
 use spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef};
+use der::Ia5StringRef;
 use x509::{
-    AttributeTypeAndValue, BasicConstraints, Certificate, Extension, Name, SerialNumber, TbsCertificate, Time,
-    Validity, Version,
+    AttributeTypeAndValue, AuthorityKeyIdentifier, BasicConstraints, Certificate, Extension, GeneralName, KeyUsage,
+    Name, SerialNumber, SubjectAltName, TbsCertificate, Time, Validity, Version,
 };
 
 ghost { from Rattle.spki.specs use oid_encoding };
 ghost { from Rattle.x509.specs use extension_content, octets_encoding };
+ghost { from Rattle.spki.specs use algorithm_encoding };
+ghost { from Rattle.x509.specs use certificate_encoding, full_bits_encoding };
+
+/// The bytes that a signature covers: `to_der` of the TbsCertificate, which stand inside the certificate's own bytes
+/// after its header, followed by the algorithm and the signature (`tbs_inside`)
+fn signed_part(certificate: &Certificate) -> Result<Vec<u8>>
+    ensures ok {
+        (it : _) → result ≡ Ok it → (header : _) × (certificate_encoding certificate.now
+          ≡ header ++ (it ++ (algorithm_encoding certificate.now.signature_algorithm
+          ++ full_bits_encoding certificate.now.signature)))
+    }
+{
+    certificate.tbs_certificate.to_der()
+}
 
 /// An extension that isn't critical. Its encoding is the OID and then the value, as DER leaves out FALSE.
 fn plain(extn_id: ObjectIdentifier, extn_value: OctetStringRef) -> Extension
@@ -78,7 +93,24 @@ fn main() {
         critical: true,
         extn_value: OctetStringRef::new(&ca).unwrap(),
     };
+    let names: SubjectAltName = vec![
+        GeneralName::DnsName(Ia5StringRef::new(b"example.test").unwrap()),
+        GeneralName::DnsName(Ia5StringRef::new(b"www.example.test").unwrap()),
+    ];
+    let names_der = names.to_der().unwrap();
+    let alt_names = plain(ObjectIdentifier::new("2.5.29.17").unwrap(), OctetStringRef::new(&names_der).unwrap());
+    let usage_bits = [0x84];                                       // digitalSignature (0) and keyCertSign (5)
+    let usage_der = KeyUsage { bits: BitStringRef::new(2, &usage_bits).unwrap() }.to_der().unwrap();
+    let usage = plain(ObjectIdentifier::new("2.5.29.15").unwrap(), OctetStringRef::new(&usage_der).unwrap());
     let subject_key_id = plain(ObjectIdentifier::new("2.5.29.14").unwrap(), OctetStringRef::new(&key_id).unwrap());
+    let authority = AuthorityKeyIdentifier {
+        key_identifier: Some(OctetStringRef::new(&KEY_ID).unwrap()),
+        authority_cert_issuer: None,
+        authority_cert_serial_number: None,
+    };
+    let authority_der = authority.to_der().unwrap();
+    let authority_key_id =
+        plain(ObjectIdentifier::new("2.5.29.35").unwrap(), OctetStringRef::new(&authority_der).unwrap());
     let tbs = TbsCertificate {
         version: Version::V3,
         serial_number: SerialNumber { value: IntRef::new(&SERIAL).unwrap() },
@@ -95,7 +127,7 @@ fn main() {
         },
         issuer_unique_id: None,
         subject_unique_id: None,
-        extensions: Some(vec![basic, subject_key_id]),
+        extensions: Some(vec![basic, subject_key_id, authority_key_id, alt_names, usage]),
     };
     let certificate = Certificate {
         tbs_certificate: tbs,
@@ -124,6 +156,27 @@ fn main() {
         }
     }
     println!("written again alike: {}", back.to_der().unwrap() == der);
+
+    // The extensions that HTTPS looks at, each found by its type
+    let san = tbs.get_extension(&ObjectIdentifier::new("2.5.29.17").unwrap()).unwrap().unwrap();  // there once
+    for name in &SubjectAltName::from_der(san.extn_value.as_bytes()).unwrap() {
+        if let GeneralName::DnsName(dns) = name {
+            println!("dNSName: {}", core::str::from_utf8(dns.as_bytes()).unwrap());
+        }
+    }
+    let ku = tbs.get_extension(&ObjectIdentifier::new("2.5.29.15").unwrap()).unwrap().unwrap();
+    let key_usage = KeyUsage::from_der(ku.extn_value.as_bytes()).unwrap();
+    println!("keyCertSign: {}, keyEncipherment: {}", key_usage.contains(KeyUsage::KEY_CERT_SIGN),
+        key_usage.contains(KeyUsage::KEY_ENCIPHERMENT));
+    let aki = tbs.get_extension(&ObjectIdentifier::new("2.5.29.35").unwrap()).unwrap().unwrap();
+    let authority = AuthorityKeyIdentifier::from_der(aki.extn_value.as_bytes()).unwrap();
+    println!("authority key ID of {} bytes, issuer named: {}", authority.key_identifier.unwrap().as_bytes().len(),
+        authority.authority_cert_issuer.is_some());
+    let none = tbs.get_extension(&ObjectIdentifier::new("2.5.29.31").unwrap()).unwrap();
+    println!("CRL distribution points: {}", if none.is_none() { "none" } else { "some" });
+    let signed = signed_part(&back).unwrap();
+    println!("the signed part, {} bytes, is inside the certificate: {}", signed.len(),
+        der.windows(signed.len()).any(|w| w == signed.as_slice()));
 
     // As in the README
     let v3 = match tbs.version { Version::V3 => true, _ => false };

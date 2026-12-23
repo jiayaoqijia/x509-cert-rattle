@@ -14,12 +14,16 @@ pub mod Lemmas
 
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
-from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ◌≡◌
+from RattleGenerated.Prelude use Bool, None, Option, Some, bit_and, cond, eqb, false, leb, true, ◌&&◌, ◌/◌, ◌%◌, ◌-◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?
 from Rattle.der.specs use Maybe, bit_string_content, bit_string_fits, constructed, context_tag, explicit_encoding,
     identifier, implicit_encoding, minimal, optional_encoding, unsigned
 from Rattle.der.specs use
     Each, Fixed_fits, Small, all_of, any_fits, boolean, bytes_content, fixed_encoding, generalized_ok, sorted, tlv, utc_ok
-from Rattle.der.types use BitString, Boolean, GeneralizedTime, Integer, OctetString, Sequence, Set, Tag, UtcTime
+from Rattle.der.types use
+    BitString, Boolean, ContextSpecific, GeneralizedTime, Ia5String, Integer, ObjectIdentifier, OctetString, Sequence, Set, Tag,
+    UtcTime
+from Rattle.der.specs use all_ia5, oid_ok
 from Rattle.der.specs.Lemmas.Lengths use tlv_some
 from Rattle.spki.specs use algorithm_encoding, algorithm_whole_fits, any_encoding, oid_encoding, oid_fits, spki_encoding,
     spki_whole_fits
@@ -27,6 +31,9 @@ from Rattle.spki.specs use any_fits as value_fits
 from Rattle.x509.types use
     AttributeTypeAndValue, BasicConstraints, Certificate, Extension, General, SerialNumber, TbsCertificate, Time, Utc, V1, V2, V3, Validity,
     Version
+from Rattle.x509.types use
+    AccessDescription, AuthorityKeyIdentifier, DirectoryName, DnsName, GeneralName, IpAddress, KeyUsage, OtherName, RegisteredId, Rfc822Name, UniformResourceIdentifier
+from Rattle.x509.types use OtherName-Type as OtherNameRef
 from native.List use length
 from std.List use List, [], map, ◌++◌
 
@@ -224,3 +231,154 @@ time_small (General _) fits = fits.1
 pub time_some : (it : Time) → 0 < length (time_encoding it)
 time_some (Utc t) = tlv_some UtcTime t
 time_some (General t) = tlv_some GeneralizedTime t
+
+-- ---- General names
+
+abbrev pub other_content : OtherNameRef → List ℕ
+other_content o = oid_encoding o.type_id ++ explicit_encoding 0 any_encoding o.value
+
+abbrev pub other_fits : OtherNameRef → Type 0
+other_fits o = oid_fits o.type_id × value_fits o.value × Small (other_content o)
+
+-- The tag of each choice
+abbrev pub gn_tag : GeneralName → Tag
+gn_tag (OtherName _) = context_tag true 0
+gn_tag (Rfc822Name _) = context_tag false 1
+gn_tag (DnsName _) = context_tag false 2
+gn_tag (DirectoryName _) = context_tag true 4
+gn_tag (UniformResourceIdentifier _) = context_tag false 6
+gn_tag (IpAddress _) = context_tag false 7
+gn_tag (RegisteredId _) = context_tag false 8
+
+-- What follows the tag and the length: `[4]` is EXPLICIT, since Name is a CHOICE, and the others are IMPLICIT.
+abbrev pub gn_content : GeneralName → List ℕ
+gn_content (OtherName o) = other_content o
+gn_content (Rfc822Name s) = bytes_content s
+gn_content (DnsName s) = bytes_content s
+gn_content (DirectoryName n) = name_encoding n
+gn_content (UniformResourceIdentifier s) = bytes_content s
+gn_content (IpAddress s) = bytes_content s
+gn_content (RegisteredId s) = bytes_content s
+
+abbrev pub gn_parts_fits : GeneralName → Type 0
+gn_parts_fits (OtherName o) = other_fits o
+gn_parts_fits (Rfc822Name s) = all_ia5 s ≡ true
+gn_parts_fits (DnsName s) = all_ia5 s ≡ true
+gn_parts_fits (DirectoryName n) = name_fits n
+gn_parts_fits (UniformResourceIdentifier s) = all_ia5 s ≡ true
+gn_parts_fits (IpAddress s) = ⊤
+gn_parts_fits (RegisteredId s) = oid_ok s ≡ true
+
+abbrev pub gn_encoding : GeneralName → List ℕ
+gn_encoding g = tlv (gn_tag g) (gn_content g)
+
+abbrev pub gn_fits : GeneralName → Type 0
+gn_fits g = gn_parts_fits g × Small (gn_encoding g)
+
+-- Which choice a tag is, 7 for none
+abbrev pub kind_of : Bool → ℕ → ℕ
+kind_of true number = cond (eqb number 0) 0 (cond (eqb number 4) 3 7)
+kind_of false number =
+    cond (eqb number 1) 1 (cond (eqb number 2) 2 (cond (eqb number 6) 4 (cond (eqb number 7) 5 (cond (eqb number 8) 6 7))))
+
+abbrev pub gn_kind : Tag → ℕ
+gn_kind (ContextSpecific constructed number) = kind_of constructed number.field-0
+gn_kind _ = 7
+
+abbrev pub general_names_encoding : List GeneralName → List ℕ
+general_names_encoding names = tlv Sequence (all_of gn_encoding names)
+
+-- ---- KeyUsage
+
+-- A named BIT STRING has no zero bits at its end (X.690 11.2.2), and KeyUsage names bits 0 to 8.
+abbrev pub named_bits : ℕ → List ℕ → Bool
+named_bits unused [] = eqb unused 0
+named_bits unused (last ∷ []) = leb unused 7 && eqb (bit_and (last / 2 ^ unused) 1) 1
+named_bits unused (first ∷ last ∷ []) = eqb unused 7 && eqb last 128
+named_bits unused (first ∷ second ∷ third ∷ rest) = false
+
+abbrev pub named_ok : ℕ × List ℕ → Bool
+named_ok bits = named_bits bits.0 bits.1
+
+abbrev pub key_usage_encoding : KeyUsage → List ℕ
+key_usage_encoding k = full_bits_encoding k.bits
+
+abbrev pub key_usage_fits : KeyUsage → Type 0
+key_usage_fits k = full_bits_fits k.bits × (named_ok k.bits ≡ true)
+
+-- Whether a named bit is set: bit 0 is the first byte's highest.
+abbrev pub key_bit : ℕ × List ℕ → ℕ → Bool
+key_bit bits n = elim (get_elem? bits.1 (n / 8)) [ Some byte ↦ eqb (bit_and (byte / 2 ^ (7 - n % 8)) 1) 1 | None ↦ false ]
+
+-- ---- Finding an extension
+
+abbrev pub same_id : List ℕ → List ℕ → Bool
+same_id [] [] = true
+same_id [] (_ ∷ _) = false
+same_id (_ ∷ _) [] = false
+same_id (x ∷ xs) (y ∷ ys) = eqb x y && same_id xs ys
+
+-- The extensions whose extnID is `id`, in order
+abbrev pub matching : List ℕ → List Extension → List Extension
+matching id [] = []
+matching id (e ∷ rest) = cond (same_id e.extn_id id) (e ∷ matching id rest) (matching id rest)
+
+abbrev pub listed : Option (List Extension) → List Extension
+listed None = []
+listed (Some items) = items
+
+abbrev pub opt_list : Option Extension → List Extension
+opt_list None = []
+opt_list (Some e) = [ e ]
+
+-- ---- AuthorityKeyIdentifier
+
+-- `[number] IMPLICIT T OPTIONAL`
+abbrev pub implicit_optional : {A : Type 0} (number : ℕ) (tag : Tag) (content : A → List ℕ) → Option A → List ℕ
+implicit_optional number tag content = optional_encoding (implicit_encoding number tag content)
+
+abbrev pub implicit_fits : {A : Type 0} (number : ℕ) (tag : Tag) (content : A → List ℕ) (fits : A → Type 0) →
+    Option A → Type 0
+implicit_fits number tag content fits = Maybe (Fixed_fits (context_tag (constructed tag) number) content fits)
+
+-- `[number] IMPLICIT GeneralNames OPTIONAL`
+abbrev pub names_optional : ℕ → Option (List GeneralName) → List ℕ
+names_optional number = optional_encoding (λ names. tlv (context_tag true number) (all_of gn_encoding names))
+
+abbrev pub names_fits : ℕ → Option (List GeneralName) → Type 0
+names_fits number = Maybe (λ names. Each gn_fits names × (length (tlv (context_tag true number) (all_of gn_encoding names)) < 2 ^ 32))
+
+-- A serial number under another tag: its content, and which it has
+abbrev pub serial_value : SerialNumber → List ℕ
+serial_value s = s.value
+
+abbrev pub serial_value_fits : SerialNumber → Type 0
+serial_value_fits s = (minimal s.value ≡ true) × (length s.value ≤ 21)
+
+abbrev pub aki_content : AuthorityKeyIdentifier → List ℕ
+aki_content a = implicit_optional 0 OctetString bytes_content a.key_identifier
+    ++ (names_optional 1 a.authority_cert_issuer ++ implicit_optional 2 Integer serial_value a.authority_cert_serial_number)
+
+abbrev pub aki_parts_fits : AuthorityKeyIdentifier → Type 0
+aki_parts_fits a = implicit_fits 0 OctetString bytes_content any_fits a.key_identifier × names_fits 1 a.authority_cert_issuer
+    × implicit_fits 2 Integer serial_value serial_value_fits a.authority_cert_serial_number
+
+abbrev pub aki_encoding : AuthorityKeyIdentifier → List ℕ
+aki_encoding = fixed_encoding Sequence aki_content
+
+abbrev pub aki_fits : AuthorityKeyIdentifier → Type 0
+aki_fits = Fixed_fits Sequence aki_content aki_parts_fits
+
+-- ---- AuthorityInfoAccess
+
+abbrev pub ad_content : AccessDescription → List ℕ
+ad_content d = oid_encoding d.access_method ++ gn_encoding d.access_location
+
+abbrev pub ad_parts_fits : AccessDescription → Type 0
+ad_parts_fits d = oid_fits d.access_method × gn_fits d.access_location
+
+abbrev pub ad_encoding : AccessDescription → List ℕ
+ad_encoding = fixed_encoding Sequence ad_content
+
+abbrev pub ad_fits : AccessDescription → Type 0
+ad_fits = Fixed_fits Sequence ad_content ad_parts_fits

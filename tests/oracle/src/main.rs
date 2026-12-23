@@ -9,6 +9,7 @@
 //   D TYPE HEX !KIND    the crate refused the input
 //   D TYPE HEX !X690    the input isn't DER: what was read is written with other bytes, or a BIT STRING has
 //                       unused bits that aren't zero (X.690 11.2.1); it has to be refused
+//   D TYPE HEX !Unread  a GeneralName of a kind that this library doesn't read, ediPartyName, which it refuses
 //
 // Half the inputs are encodings of random values. The others are those encodings damaged: a byte changed, cut off,
 // added or removed, a length written long, a tag changed, a DEFAULT written out. The certificates in the crate's own
@@ -18,7 +19,11 @@ use der::{Decode, Encode};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use x509_cert::attr::AttributeTypeAndValue;
-use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectKeyIdentifier};
+use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::ext::pkix::{
+    AuthorityInfoAccessSyntax, AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAltName,
+    SubjectKeyIdentifier,
+};
 use x509_cert::ext::Extension;
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
@@ -78,6 +83,37 @@ trait Canonical {
     fn canonical(&self) -> bool {
         true
     }
+
+    /// Whether the value holds a GeneralName of a kind that this library doesn't read
+    fn unread(&self) -> bool {
+        false
+    }
+}
+
+impl Canonical for GeneralName {
+    fn unread(&self) -> bool {
+        matches!(self, GeneralName::EdiPartyName(_))
+    }
+}
+
+impl Canonical for SubjectAltName {
+    fn unread(&self) -> bool {
+        self.0.iter().any(|name| name.unread())
+    }
+}
+
+impl Canonical for KeyUsage {}
+
+impl Canonical for AuthorityInfoAccessSyntax {
+    fn unread(&self) -> bool {
+        self.0.iter().any(|access| access.access_location.unread())
+    }
+}
+
+impl Canonical for AuthorityKeyIdentifier {
+    fn unread(&self) -> bool {
+        self.authority_cert_issuer.as_ref().map_or(false, |names| names.iter().any(|name| name.unread()))
+    }
 }
 
 impl Canonical for TbsCertificate {
@@ -106,6 +142,7 @@ impl Canonical for SubjectKeyIdentifier {}
 fn answer<'a, T: Decode<'a, Error = der::Error> + Encode + Canonical>(input: &'a [u8]) -> String {
     match T::from_der(input) {
         Ok(value) => match value.to_der() {
+            Ok(_) if value.unread() => "!Unread".to_string(),
             Ok(_) if !value.canonical() => "!X690".to_string(),
             Ok(bytes) if bytes == input => format!("={}", hex(&bytes)),
             Ok(_) => "!X690".to_string(),
@@ -115,8 +152,10 @@ fn answer<'a, T: Decode<'a, Error = der::Error> + Encode + Canonical>(input: &'a
     }
 }
 
-const TYPES: [&str; 12] =
-    ["atv", "name", "time", "validity", "extension", "extensions", "serial", "basic", "eku", "ski", "tbs", "cert"];
+const TYPES: [&str; 17] = [
+    "atv", "name", "time", "validity", "extension", "extensions", "serial", "basic", "eku", "ski", "gn", "san", "ku",
+    "aki", "aia", "tbs", "cert",
+];
 
 fn read(name: &str, input: &[u8]) -> String {
     match name {
@@ -130,6 +169,11 @@ fn read(name: &str, input: &[u8]) -> String {
         "basic" => answer::<BasicConstraints>(input),
         "eku" => answer::<ExtendedKeyUsage>(input),
         "ski" => answer::<SubjectKeyIdentifier>(input),
+        "gn" => answer::<GeneralName>(input),
+        "san" => answer::<SubjectAltName>(input),
+        "ku" => answer::<KeyUsage>(input),
+        "aki" => answer::<AuthorityKeyIdentifier>(input),
+        "aia" => answer::<AuthorityInfoAccessSyntax>(input),
         "tbs" => answer::<TbsCertificate>(input),
         "cert" => answer::<Certificate>(input),
         _ => panic!("no type {}", name),
@@ -250,6 +294,77 @@ fn eku(r: &mut Random) -> Vec<u8> {
     tlv(0x30, &items.concat())
 }
 
+fn ia5(r: &mut Random) -> Vec<u8> {
+    let count = r.below(16) as usize;
+    (0..count).map(|_| PRINTABLE[r.below(PRINTABLE.len() as u64) as usize]).collect()
+}
+
+/// A GeneralName of each kind, ediPartyName and x400Address too
+fn general_name(r: &mut Random) -> Vec<u8> {
+    match r.below(10) {
+        0 => tlv(0xa0, &[oid(r), tlv(0xa0, &text(r))].concat()),
+        1 => tlv(0x81, &ia5(r)),
+        2 | 3 => tlv(0x82, &ia5(r)),
+        4 => tlv(0xa4, &name(r)),
+        5 => tlv(0x86, &ia5(r)),
+        6 => {
+            let count = [4, 16, 8][r.below(3) as usize];
+            tlv(0x87, &r.bytes(count))
+        }
+        7 => tlv(0x88, OIDS[r.below(OIDS.len() as u64) as usize]),
+        8 => tlv(0xa5, &tlv(0xa1, &tlv(0x0c, &ia5(r)))),
+        _ => tlv(0xa3, &tlv(0x30, &[])),
+    }
+}
+
+fn general_names(r: &mut Random) -> Vec<u8> {
+    let count = 1 + r.below(4) as usize;
+    let items: Vec<Vec<u8>> = (0..count).map(|_| general_name(r)).collect();
+    tlv(0x30, &items.concat())
+}
+
+/// A KeyUsage: nine bits at most, the last one set
+fn key_usage(r: &mut Random) -> Vec<u8> {
+    let bits = 1 + r.below(511) as u16;
+    let width = 16 - bits.leading_zeros() as usize;
+    // named bit i is bit i of `bits`, and bit 0 is the highest of the first byte
+    let mut value: u16 = 0;
+    for i in 0..width {
+        if bits >> i & 1 == 1 {
+            value |= 1 << (15 - i);
+        }
+    }
+    let bytes = if width <= 8 { vec![(value >> 8) as u8] } else { vec![(value >> 8) as u8, value as u8] };
+    let unused = (8 * bytes.len() - width) as u8;
+    tlv(0x03, &[vec![unused], bytes].concat())
+}
+
+/// An AuthorityKeyIdentifier: each of its three fields there or not
+fn aki(r: &mut Random) -> Vec<u8> {
+    let key = if r.below(4) != 0 { let n = r.below(24) as usize; tlv(0x80, &r.bytes(n)) } else { vec![] };
+    let issuer = if r.below(3) == 0 {
+        let names = general_names(r);
+        [vec![0xa1], names[1..].to_vec()].concat()
+    } else {
+        vec![]
+    };
+    let number = if r.below(3) == 0 { let s = serial(r); [vec![0x82], s[1..].to_vec()].concat() } else { vec![] };
+    tlv(0x30, &[key, issuer, number].concat())
+}
+
+/// An AuthorityInfoAccess: OCSP or caIssuers, at a URI or another name
+fn aia(r: &mut Random) -> Vec<u8> {
+    let count = 1 + r.below(3) as usize;
+    let items: Vec<Vec<u8>> = (0..count).map(|_| {
+        // id-ad-ocsp or id-ad-caIssuers
+        let last = if r.below(2) == 0 { 0x01 } else { 0x02 };
+        let method = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, last];
+        let location = if r.below(2) == 0 { tlv(0x86, &ia5(r)) } else { general_name(r) };
+        tlv(0x30, &[tlv(0x06, &method), location].concat())
+    }).collect();
+    tlv(0x30, &items.concat())
+}
+
 fn algorithm(r: &mut Random) -> Vec<u8> {
     let parameters = if r.below(2) == 0 { vec![0x05, 0x00] } else { vec![] };
     tlv(0x30, &[oid(r), parameters].concat())
@@ -289,6 +404,11 @@ fn value(r: &mut Random, name: &str) -> Vec<u8> {
         "basic" => basic(r),
         "eku" => eku(r),
         "ski" => octets(r),
+        "gn" => general_name(r),
+        "san" => general_names(r),
+        "ku" => key_usage(r),
+        "aki" => aki(r),
+        "aia" => aia(r),
         "tbs" => tbs(r),
         _ => certificate(r),
     }

@@ -1,0 +1,98 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- AccessDescription, of AuthorityInfoAccess: its proofs are those of AttributeTypeAndValue, with a GeneralName for the
+-- value.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Access ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use tlv
+from Rattle.der.types use Sequence
+from Rattle.spki.specs use oid_encoding, oid_fits
+from Rattle.x509.crate.proofs.Fields use two
+from Rattle.x509.specs use ad_content, gn_encoding, gn_fits
+from native.List use length
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-EncodeValue-for-AccessDescription-a-encode_value-returns {𝓁} :
+    needs.impl-EncodeValue-for-AccessDescription-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-AccessDescription-a-encode_value-returns known =
+    two known.encode.result known.encode-2.result known.args.out.old known.borrow-encode.new known.args.out.new
+      (oid_encoding known.args.self.now.access_method) (gn_encoding known.args.self.now.access_location)
+      known.encode.ensures.ok known.encode.ensures.error known.encode-2.ensures.ok known.encode-2.ensures.error
+      known.requires
+
+pub impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-access_location {𝓁} :
+    needs.impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-access_location-goal {𝓁}
+impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-access_location known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (ad_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-access_method.ensures.only known.in_ok-access_method.field-0 known.in_ok-access_method.is it.access_method
+      (gn_encoding it.access_location) (fits.0.0) f0).1 in
+    (known.decode-access_location.ensures.missing known.in_err-access_location.field-0 known.in_err-access_location.is).1 it.access_location [] fits.0.1
+      (f1 ∙ sym (append-nil (gn_encoding it.access_location))))
+}
+
+pub impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-finish {𝓁} :
+    needs.impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-AccessDescription-a-decode-returns-in_err-finish known = record {
+  found = λ _ is. absurd (cc is);
+  only = λ _ is. absurd (cc is);
+  missing = λ _ _. (known.end-reader, λ it rest fits same.
+    let s = (known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+      (ad_content it) rest (tt, fits.1) same).0 in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ s in
+    let f1 = (known.decode-access_method.ensures.only known.in_ok-access_method.field-0 known.in_ok-access_method.is it.access_method
+      (gn_encoding it.access_location) (fits.0.0) f0).1 in
+    let f2 = (known.decode-access_location.ensures.only known.in_ok-access_location.field-0 known.in_ok-access_location.is it.access_location [] fits.0.1
+      (f1 ∙ sym (append-nil (gn_encoding it.access_location)))).1 in
+    known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is f2)
+}
+
+pub impl-Decode-a-for-AccessDescription-a-decode-returns {𝓁} :
+    needs.impl-Decode-a-for-AccessDescription-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-AccessDescription-a-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let method = known.in_ok-access_method.field-0 in
+    let location = known.in_ok-access_location.field-0 in
+    let a = known.decode-access_method.ensures.found method known.in_ok-access_method.is in
+    let b = known.decode-access_location.ensures.found location known.in_ok-access_location.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let inside : s ≡ oid_encoding method ++ gn_encoding location =
+      sym f0 ∙ a.1 ∙ ap (λ r. oid_encoding method ++ r) (b.1 ∙ ap (λ r. gn_encoding location ++ r) done
+        ∙ append-nil (gn_encoding location)) in
+    record {
+      found = λ it is.
+        let method_is : it.access_method ≡ method = cc is in
+        let location_is : it.access_location ≡ location = cc is in
+        let whole : s ≡ ad_content it =
+          inside ∙ ap (λ o. oid_encoding o ++ gn_encoding location) (sym method_is)
+          ∙ ap (λ v. oid_encoding it.access_method ++ gn_encoding v) (sym location_is) in
+        ( ( ( subst oid_fits (sym method_is) a.0 , subst gn_fits (sym location_is) b.0 )
+            , subst (λ c. length (tlv Sequence c) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ c. tlv Sequence c ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (ad_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only s known.in_ok-sequence.is (ad_content other) rest (tt, fits.1)
+          same in
+        let o1 = known.decode-access_method.ensures.only method known.in_ok-access_method.is other.access_method (gn_encoding other.access_location) fits.0.0
+          (f0 ∙ o.0) in
+        let o2 = known.decode-access_location.ensures.only location known.in_ok-access_location.is other.access_location [] fits.0.1
+          (o1.1 ∙ sym (append-nil (gn_encoding other.access_location))) in
+        let method_is : it.access_method ≡ method = cc is in
+        let location_is : it.access_location ≡ location = cc is in
+        (cc (method_is, location_is, o1.0, o2.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+

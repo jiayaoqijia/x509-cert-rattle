@@ -9,8 +9,13 @@ pub mod Times
 pub mod Optional
 pub mod Starts
 pub mod Tbs
+pub mod Names
+pub mod Find
+pub mod Aki
+pub mod Access
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil
+from native.List use get_elem?-eq-none
 
-pub ruleset default_tactic = (auto, append-nil)
+pub ruleset default_tactic = (auto, append-nil, get_elem?-eq-none)

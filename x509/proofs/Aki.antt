@@ -1,0 +1,291 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `[number] IMPLICIT` fields that are optional, and AuthorityKeyIdentifier
+
+from RattleGenerated.Prelude use ThisTarget
+mod Aki ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, false, true, inl, inr
+use Rattle.x509.crate.needs as needs
+from Rattle.der.specs use Each, Fixed_fits, Maybe, all_of, constructed, context_tag, identifier, implicit_encoding, length_bytes, tlv
+from Rattle.der.specs.Lemmas.Lengths use tlv_parts
+from Rattle.der.types use Tag
+from Rattle.x509.crate.proofs.Optional use is_none_none, is_none_some
+from Rattle.x509.crate.proofs.Starts use appended_exact, nil_apart, tags_apart
+from Rattle.der.specs use bytes_content, any_fits
+from Rattle.der.types use Integer, OctetString, Sequence
+from Rattle.x509.specs use aki_content, aki_encoding, aki_fits, serial_value, serial_value_fits
+from Rattle.x509.types use AuthorityKeyIdentifier, SerialNumber
+from native.List use length-append
+from Rattle.x509.specs use NotStart, gn_encoding, gn_fits, implicit_fits, implicit_optional, names_fits, names_optional
+from Rattle.x509.types use GeneralName
+from native.List use drop, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- `[number] IMPLICIT T OPTIONAL`
+
+pub implicit_absent : {A : Type 0} (number : ℕ) (tag : Tag) (content : A → List ℕ) (t : Tag) (old : List ℕ) →
+    t ≡ context_tag (constructed tag) number → ((x : List ℕ) → old ≡ identifier t ++ x → ⊥) →
+    (other : Option A) (rest : List ℕ) → old ≡ implicit_optional number tag content other ++ rest →
+    (None ≡ other) × (old ≡ rest)
+implicit_absent number tag content t old te apart None rest same = (refl, same)
+implicit_absent number tag content t old te apart (Some b) rest same =
+    absurd (apart _ (same ∙ tlv_parts (context_tag (constructed tag) number) (content b) rest
+      ∙ ap (λ u. identifier u ++ (length_bytes (length (content b)) ++ (content b ++ rest))) (sym te)))
+
+pub implicit_present : {A : Type 0} (number : ℕ) (tag : Tag) (content : A → List ℕ) (fits : A → Type 0)
+    (old d rest : List ℕ) → old ≡ identifier (context_tag (constructed tag) number) ++ d →
+    NotStart (context_tag (constructed tag) number) rest → (other : Option A) →
+    implicit_fits number tag content fits other → old ≡ implicit_optional number tag content other ++ rest →
+    (b : A) × (other ≡ Some b) × Fixed_fits (context_tag (constructed tag) number) content fits b
+    × (old ≡ implicit_encoding number tag content b ++ rest)
+implicit_present number tag content fits old d rest start apart None _ same = absurd (apart d (sym same ∙ start))
+implicit_present number tag content fits old d rest start apart (Some b) f same = (b, refl, f, same)
+
+-- The tag that `read_implicit` looks for
+pub the_tag_is : (t c : Tag) (k : Bool) (number : ℕ) {u : Tag} → t ≡ context_tag k number → k ≡ constructed c →
+    c ≡ u → t ≡ context_tag (constructed u) number
+the_tag_is t c k number {u} e1 e2 e3 = e1 ∙ ap (λ x. context_tag x number) (e2 ∙ ap constructed e3)
+
+pub read_implicit-returns-then-is_none-clause-only {𝓁} : needs.read_implicit-returns-then-is_none-clause-only-goal {𝓁}
+read_implicit-returns-then-is_none-clause-only generics known it is other rest fits after same =
+    let none = is_none_none known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let te = the_tag_is known.context_tag.result known.tag.result known.is_constructed.result known.args.number
+      known.context_tag.ensures.value known.is_constructed.ensures.value known.tag.ensures.value in
+    let r = implicit_absent known.args.number generics.T-FixedTag.the_tag generics.T-EncodeValue.content known.context_tag.result known.args.reader.old te
+      (λ x e. known.starts.ensures.missing none x (known.remaining.ensures.value ∙ e)) other rest same in
+    (cc (is, r.0), known.end-reader ∙ r.1)
+
+pub read_implicit-returns-clause-only {𝓁} : needs.read_implicit-returns-clause-only-goal {𝓁}
+read_implicit-returns-clause-only generics known it is other rest fits after same =
+    elim known.match-decode_implicit.branch [
+      inl way ↦
+        let v = way.in-Some.field-0 in
+        let ok = known.in_ok-decode_implicit.is ∙ ap Ok way.in-Some.is in
+        let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+        let te = the_tag_is known.context_tag.result known.tag.result known.is_constructed.result known.args.number
+          known.context_tag.ensures.value known.is_constructed.ensures.value known.tag.ensures.value in
+        let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0
+          ∙ ap (λ u. identifier u ++ drop n.0 known.remaining.result.now) te in
+        let p = implicit_present known.args.number generics.T-FixedTag.the_tag generics.T-EncodeValue.content
+          generics.T-DecodeValue.fits known.args.reader.old _ rest start after other fits same in
+        let o = known.decode_implicit.ensures.only v ok p.0 rest p.2 p.3 in
+        let b = p.0 in
+        let ob = p.1 in
+        let vb = o.0 in
+        (cc (is, way.value-is, vb, ob), o.1)
+    | inr way ↦ absurd (cc (is, way.value-is))
+    ]
+
+-- ---- `[number] IMPLICIT GeneralNames OPTIONAL`
+
+pub names_absent : (number : ℕ) (old : List ℕ) → ((x : List ℕ) → old ≡ identifier (context_tag true number) ++ x → ⊥) →
+    (other : Option (List GeneralName)) (rest : List ℕ) → old ≡ names_optional number other ++ rest →
+    (None ≡ other) × (old ≡ rest)
+names_absent number old apart None rest same = (refl, same)
+names_absent number old apart (Some b) rest same =
+    absurd (apart _ (same ∙ tlv_parts (context_tag true number) (all_of gn_encoding b) rest))
+
+pub read_names-returns-then-is_none-clause-only {𝓁} : needs.read_names-returns-then-is_none-clause-only-goal {𝓁}
+read_names-returns-then-is_none-clause-only known it is other rest fits after same =
+    let none = is_none_none known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let r = names_absent known.args.number known.args.reader.old
+      (λ x e. known.starts.ensures.missing none x (known.remaining.ensures.value ∙ e
+        ∙ ap (λ t. identifier t ++ x) (sym known.context_tag.ensures.value))) other rest same in
+    (cc (is, r.0), known.end-reader ∙ r.1)
+
+pub names_present : (number : ℕ) (old d rest : List ℕ) → old ≡ identifier (context_tag true number) ++ d →
+    NotStart (context_tag true number) rest → (other : Option (List GeneralName)) → names_fits number other →
+    old ≡ names_optional number other ++ rest →
+    (b : List GeneralName) × (other ≡ Some b)
+    × (Each gn_fits b × (length (tlv (context_tag true number) (all_of gn_encoding b)) < 2 ^ 32))
+    × (old ≡ tlv (context_tag true number) (all_of gn_encoding b) ++ rest)
+names_present number old d rest start apart None _ same = absurd (apart d (sym same ∙ start))
+names_present number old d rest start apart (Some b) f same = (b, refl, f, same)
+
+pub read_names-returns-in_err-names-clause-missing {𝓁} : needs.read_names-returns-in_err-names-clause-missing-goal {𝓁}
+read_names-returns-in_err-names-clause-missing known _ _ =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0
+      ∙ ap (λ u. identifier u ++ drop n.0 known.remaining.result.now) known.context_tag.ensures.value in
+    let s = known.in-Some.field-0 in
+    let ok = known.in_ok-decode_implicit.is ∙ ap Ok known.in-Some.is in
+    let m = known.decode_items-names.ensures.missing known.in_err-names.field-0 known.in_err-names.is in
+    (known.end-reader, λ other rest fits apart same.
+      let p = names_present known.args.number known.args.reader.old _ rest start apart other fits same in
+      let o = known.decode_implicit.ensures.only s ok (all_of gn_encoding p.0) rest (tt, p.2.1) p.3 in
+      m p.0 p.2.0 (known.as_bytes.ensures.value ∙ o.0))
+
+pub read_names-returns-clause-only {𝓁} : needs.read_names-returns-clause-only-goal {𝓁}
+read_names-returns-clause-only known it is other rest fits apart same =
+    let n = is_none_some known.starts.result known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+    let start = sym known.remaining.ensures.value ∙ (known.starts.ensures.found n.0 n.1).0
+      ∙ ap (λ u. identifier u ++ drop n.0 known.remaining.result.now) known.context_tag.ensures.value in
+    let s = known.in-Some.field-0 in
+    let ok = known.in_ok-decode_implicit.is ∙ ap Ok known.in-Some.is in
+    let p = names_present known.args.number known.args.reader.old _ rest start apart other fits same in
+    let o = known.decode_implicit.ensures.only s ok (all_of gn_encoding p.0) rest (tt, p.2.1) p.3 in
+    let items = known.decode_items-names.ensures.only known.in_ok-names.field-0 known.in_ok-names.is p.0 p.2.0
+      (known.as_bytes.ensures.value ∙ o.0) in
+    let ob = p.1 in
+    (cc (is, items, ob), known.end-reader ∙ o.1)
+
+pub write_names-returns-clause-ok {𝓁} : needs.write_names-returns-clause-ok-goal {𝓁}
+write_names-returns-clause-ok known it is =
+  elim known.match-names.branch [
+    inl way ↦ way.end-out ∙ sym (append-nil known.args.out.old)
+      ∙ ap (λ o. known.args.out.old ++ names_optional known.args.number o) (sym way.in-None.is)
+  | inr way ↦
+      let l = way.in-Some.field-0 in
+      let size = way.items_len-size.ensures.ok way.in_ok-size.field-0 way.in_ok-size.is in
+      let tag = way.context_tag-tag.ensures.value in
+      let w1 = way.write.ensures.value in
+      let w2 = way.write-in-Some.ensures.value in
+      let w3 = way.encode_items.ensures.value in
+      let d = way.deref.ensures.value in
+      let old = known.args.out.old in
+      let n = known.args.number in
+      let all = all_of gn_encoding l in
+      let id = identifier (context_tag true n) in
+      let lb = length_bytes (length all) in
+      let e3 : known.args.out.new ≡ way.borrow-write-in-Some.new ++ all =
+        w3 ∙ ap (λ x. way.borrow-write-in-Some.new ++ all_of gn_encoding x) way.deref-in-Some.ensures.value in
+      let e2 : way.borrow-write-in-Some.new ≡ way.borrow-write.new ++ lb =
+        w2 ∙ ap (λ m. way.borrow-write.new ++ length_bytes m) (size ∙ ap (λ x. length (all_of gn_encoding x)) d) in
+      let e1 : way.borrow-write.new ≡ old ++ id = w1 ∙ ap (λ t. old ++ identifier t) tag in
+      e3 ∙ ap (λ x. x ++ all) (e2 ∙ ap (λ x. x ++ lb) e1 ∙ append_assoc old id lb) ∙ append_assoc old (id ++ lb) all
+        ∙ ap (λ o. old ++ names_optional n o) (sym way.in-Some.is)
+  ]
+
+-- ---- AuthorityKeyIdentifier
+
+pub aki_not_first : (x : Option (List GeneralName)) (y : Option SerialNumber) →
+    NotStart (context_tag false 0) (names_optional 1 x ++ implicit_optional 2 Integer serial_value y)
+aki_not_first None None x e = nil_apart (context_tag false 0) x e
+aki_not_first None (Some s) x e =
+    let e2 : tlv (context_tag false 2) s.value ≡ identifier (context_tag false 0) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag false 2) s.value []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag false 2) (context_tag false 0) _ x omega omega (λ n. absurd (omega only (n))) e3
+aki_not_first (Some names) y x e =
+    let e2 : tlv (context_tag true 1) (all_of gn_encoding names) ++ implicit_optional 2 Integer serial_value y
+      ≡ identifier (context_tag false 0) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag true 1) (all_of gn_encoding names) _) ∙ e2 in
+    tags_apart (context_tag true 1) (context_tag false 0) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+pub aki_not_second : (y : Option SerialNumber) → NotStart (context_tag true 1) (implicit_optional 2 Integer serial_value y)
+aki_not_second None x e = nil_apart (context_tag true 1) x e
+aki_not_second (Some s) x e =
+    let e2 : tlv (context_tag false 2) s.value ≡ identifier (context_tag true 1) ++ x = e in
+    let e3 = sym (tlv_parts (context_tag false 2) s.value []) ∙ append-nil _ ∙ e2 in
+    tags_apart (context_tag false 2) (context_tag true 1) _ x omega omega (λ n. absurd (omega only (n))) e3
+
+pub aki_not_third : NotStart (context_tag false 2) []
+aki_not_third x e = nil_apart (context_tag false 2) x e
+
+pub aki_length : (a : AuthorityKeyIdentifier) → length (aki_content a) ≡
+    length (implicit_optional 0 OctetString bytes_content a.key_identifier) + length (names_optional 1 a.authority_cert_issuer)
+    + length (implicit_optional 2 Integer serial_value a.authority_cert_serial_number)
+aki_length a = omega only (length-append (implicit_optional 0 OctetString bytes_content a.key_identifier)
+    (names_optional 1 a.authority_cert_issuer ++ implicit_optional 2 Integer serial_value a.authority_cert_serial_number),
+    length-append (names_optional 1 a.authority_cert_issuer) (implicit_optional 2 Integer serial_value a.authority_cert_serial_number))
+
+pub impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-authority_cert_serial_number {𝓁} : needs.impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-authority_cert_serial_number-goal {𝓁}
+impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-authority_cert_serial_number known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (aki_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_implicit-key_identifier.ensures.only known.in_ok-key_identifier.field-0 known.in_ok-key_identifier.is
+          other.key_identifier (names_optional 1 other.authority_cert_issuer ++ (implicit_optional 2 Integer serial_value other.authority_cert_serial_number)) fits.0.0 (aki_not_first other.authority_cert_issuer other.authority_cert_serial_number) c0 in
+        let c2 = known.read_names-authority_cert_issuer.ensures.only known.in_ok-authority_cert_issuer.field-0 known.in_ok-authority_cert_issuer.is
+          other.authority_cert_issuer (implicit_optional 2 Integer serial_value other.authority_cert_serial_number) fits.0.1 (aki_not_second other.authority_cert_serial_number) c1.1 in
+        (known.read_implicit-authority_cert_serial_number.ensures.missing known.in_err-authority_cert_serial_number.field-0 known.in_err-authority_cert_serial_number.is).1
+          other.authority_cert_serial_number [] fits.0.2 (aki_not_third) (c2.1 ∙ sym (append-nil _)))
+    }
+
+pub impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-finish {𝓁} : needs.impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-finish-goal {𝓁}
+impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-in_err-finish known =
+    record {
+      found = λ _ is. absurd (cc is);
+      only = λ _ is. absurd (cc is);
+      missing = λ _ _. (known.end-reader, λ other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (aki_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_implicit-key_identifier.ensures.only known.in_ok-key_identifier.field-0 known.in_ok-key_identifier.is
+          other.key_identifier (names_optional 1 other.authority_cert_issuer ++ (implicit_optional 2 Integer serial_value other.authority_cert_serial_number)) fits.0.0 (aki_not_first other.authority_cert_issuer other.authority_cert_serial_number) c0 in
+        let c2 = known.read_names-authority_cert_issuer.ensures.only known.in_ok-authority_cert_issuer.field-0 known.in_ok-authority_cert_issuer.is
+          other.authority_cert_issuer (implicit_optional 2 Integer serial_value other.authority_cert_serial_number) fits.0.1 (aki_not_second other.authority_cert_serial_number) c1.1 in
+        let c3 = known.read_implicit-authority_cert_serial_number.ensures.only known.in_ok-authority_cert_serial_number.field-0 known.in_ok-authority_cert_serial_number.is
+          other.authority_cert_serial_number [] fits.0.2 (aki_not_third) (c2.1 ∙ sym (append-nil _)) in
+        known.finish.ensures.error known.in_err-finish.field-0 known.in_err-finish.is c3.1)
+    }
+
+pub impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns {𝓁} : needs.impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns-goal {𝓁}
+impl-Decode-a-for-AuthorityKeyIdentifier-a-decode-returns known =
+    let s = known.in_ok-sequence.field-0 in
+    let seq = known.decode-sequence.ensures.found s known.in_ok-sequence.is in
+    let f0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let done = known.finish.ensures.ok known.in_ok-finish.field-0 known.in_ok-finish.is in
+    let v0 = known.in_ok-key_identifier.field-0 in
+    let a0 = known.read_implicit-key_identifier.ensures.found v0 known.in_ok-key_identifier.is in
+    let v1 = known.in_ok-authority_cert_issuer.field-0 in
+    let a1 = known.read_names-authority_cert_issuer.ensures.found v1 known.in_ok-authority_cert_issuer.is in
+    let v2 = known.in_ok-authority_cert_serial_number.field-0 in
+    let a2 = known.read_implicit-authority_cert_serial_number.ensures.found v2 known.in_ok-authority_cert_serial_number.is in
+    let inside : s ≡ implicit_optional 0 OctetString bytes_content v0 ++ (names_optional 1 v1 ++ (implicit_optional 2 Integer serial_value v2)) =
+      sym f0 ∙ a0.1 ∙ ap (λ r. implicit_optional 0 OctetString bytes_content v0 ++ r) (a1.1 ∙ ap (λ r. names_optional 1 v1 ++ r) (a2.1 ∙ ap (λ r. implicit_optional 2 Integer serial_value v2 ++ r) done ∙ append-nil (implicit_optional 2 Integer serial_value v2))) in
+    record {
+      found = λ it is.
+        let i0 : it.key_identifier ≡ v0 = cc is in
+        let i1 : it.authority_cert_issuer ≡ v1 = cc is in
+        let i2 : it.authority_cert_serial_number ≡ v2 = cc is in
+        let whole : s ≡ aki_content it =
+          inside
+          ∙ ap (λ x. implicit_optional 0 OctetString bytes_content x ++ (names_optional 1 v1 ++ (implicit_optional 2 Integer serial_value v2))) (sym i0)
+          ∙ ap (λ x. implicit_optional 0 OctetString bytes_content it.key_identifier ++ (names_optional 1 x ++ (implicit_optional 2 Integer serial_value v2))) (sym i1)
+          ∙ ap (λ x. implicit_optional 0 OctetString bytes_content it.key_identifier ++ (names_optional 1 it.authority_cert_issuer ++ (implicit_optional 2 Integer serial_value x))) (sym i2) in
+        ( ( ( subst (implicit_fits 0 OctetString bytes_content any_fits) (sym i0) a0.0, subst (names_fits 1) (sym i1) a1.0, subst (implicit_fits 2 Integer serial_value serial_value_fits) (sym i2) a2.0 )
+            , subst (λ x. length (tlv Sequence x) < 2 ^ 32) whole seq.0.1 )
+        , seq.1 ∙ ap (λ x. tlv Sequence x ++ known.borrow-decode.new) whole
+          ∙ ap (λ r. tlv Sequence (aki_content it) ++ r) (sym known.end-reader) );
+      only = λ it is other rest fits same.
+        let o = known.decode-sequence.ensures.only known.in_ok-sequence.field-0 known.in_ok-sequence.is
+          (aki_content other) rest (tt, fits.1) same in
+        let c0 = known.reader-fields.ensures.ok known.in_ok-fields.field-0 known.in_ok-fields.is ∙ o.0 in
+        let c1 = known.read_implicit-key_identifier.ensures.only known.in_ok-key_identifier.field-0 known.in_ok-key_identifier.is
+          other.key_identifier (names_optional 1 other.authority_cert_issuer ++ (implicit_optional 2 Integer serial_value other.authority_cert_serial_number)) fits.0.0 (aki_not_first other.authority_cert_issuer other.authority_cert_serial_number) c0 in
+        let c2 = known.read_names-authority_cert_issuer.ensures.only known.in_ok-authority_cert_issuer.field-0 known.in_ok-authority_cert_issuer.is
+          other.authority_cert_issuer (implicit_optional 2 Integer serial_value other.authority_cert_serial_number) fits.0.1 (aki_not_second other.authority_cert_serial_number) c1.1 in
+        let c3 = known.read_implicit-authority_cert_serial_number.ensures.only known.in_ok-authority_cert_serial_number.field-0 known.in_ok-authority_cert_serial_number.is
+          other.authority_cert_serial_number [] fits.0.2 (aki_not_third) (c2.1 ∙ sym (append-nil _)) in
+        let i0 : it.key_identifier ≡ v0 = cc is in
+        let i1 : it.authority_cert_issuer ≡ v1 = cc is in
+        let i2 : it.authority_cert_serial_number ≡ v2 = cc is in
+        (cc (i0, i1, i2, c1.0, c2.0, c3.0), known.end-reader ∙ o.1);
+      missing = λ _ is. absurd (cc is)
+    }
+
+pub impl-EncodeValue-for-AuthorityKeyIdentifier-a-encode_value-returns {𝓁} : needs.impl-EncodeValue-for-AuthorityKeyIdentifier-a-encode_value-returns-goal {𝓁}
+impl-EncodeValue-for-AuthorityKeyIdentifier-a-encode_value-returns known =
+    let e = known.args.self.now in
+    let whole = aki_length e in
+    let e0 = appended_exact known.write_implicit_optional.result known.args.out.old known.borrow-write_implicit_optional.new (implicit_optional 0 OctetString bytes_content e.key_identifier) known.write_implicit_optional.ensures.ok known.write_implicit_optional.ensures.error
+      (omega only (known.requires, whole)) in
+    let b0 : known.borrow-write_implicit_optional.new ≡ known.args.out.old ++ (implicit_optional 0 OctetString bytes_content e.key_identifier) = e0 in
+    let e1 = appended_exact known.write_names.result known.borrow-write_implicit_optional.new known.borrow-write_names.new (names_optional 1 e.authority_cert_issuer) known.write_names.ensures.ok known.write_names.ensures.error
+      (omega only (known.requires, whole)) in
+    let b1 : known.borrow-write_names.new ≡ known.args.out.old ++ ((implicit_optional 0 OctetString bytes_content e.key_identifier) ++ (names_optional 1 e.authority_cert_issuer)) =
+      e1 ∙ ap (λ o. o ++ (names_optional 1 e.authority_cert_issuer)) b0 ∙ append_assoc known.args.out.old (implicit_optional 0 OctetString bytes_content e.key_identifier) (names_optional 1 e.authority_cert_issuer) in
+    let e2 = appended_exact known.write_implicit_optional-2.result known.borrow-write_names.new known.args.out.new (implicit_optional 2 Integer serial_value e.authority_cert_serial_number) known.write_implicit_optional-2.ensures.ok known.write_implicit_optional-2.ensures.error
+      (omega only (known.requires, whole)) in
+    let b2 : known.args.out.new ≡ known.args.out.old ++ (((implicit_optional 0 OctetString bytes_content e.key_identifier) ++ (names_optional 1 e.authority_cert_issuer)) ++ (implicit_optional 2 Integer serial_value e.authority_cert_serial_number)) =
+      e2 ∙ ap (λ o. o ++ (implicit_optional 2 Integer serial_value e.authority_cert_serial_number)) b1 ∙ append_assoc known.args.out.old ((implicit_optional 0 OctetString bytes_content e.key_identifier) ++ (names_optional 1 e.authority_cert_issuer)) (implicit_optional 2 Integer serial_value e.authority_cert_serial_number) in
+    b2 ∙ ap (λ x. known.args.out.old ++ x) (simp (append_assoc) refl)
+

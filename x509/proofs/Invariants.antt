@@ -1,0 +1,25 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.x509.crate.given use impl-TbsCertificate-a-get_extension-given, same_id-given
+from Rattle.x509.specs use matching, opt_list
+from Rattle.x509.specs use same_id as ids_same
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub same_id {𝓁} : same_id-given {𝓁, _}
+same_id = record {
+  loop-i = λ now. (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now)
+    × (ids_same now.a.now now.b.now ≡ ids_same (drop now.i now.a.now) (drop now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub impl-TbsCertificate-a-get_extension {𝓁} : impl-TbsCertificate-a-get_extension-given {𝓁, _}
+impl-TbsCertificate-a-get_extension = record {
+  loop-e = λ now. matching now.id.now now.list.now ≡ opt_list now.found ++ matching now.id.now now.e-iterator;
+}

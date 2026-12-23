@@ -8,16 +8,20 @@
 #![total]
 
 use der::{
-    AnyRef, BitStringRef, Decode, Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, IntRef, Length,
+    AnyRef, BitStringRef, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime,
+    Ia5StringRef, IntRef, Length,
     ObjectIdentifier, OctetStringRef, Result, SequenceRef, SetOfVec, SliceReader, Tag, UtcTime, context_tag,
-    decode_explicit, decode_implicit, encode_explicit, encode_implicit, explicit_len, implicit_len,
+    decode_explicit, decode_implicit, decode_items, encode_explicit, encode_implicit, encode_items, explicit_len,
+    implicit_len, items_len, tlv_len,
 };
 use spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef};
 
 ghost { from native.List use length };
 ghost { from Rattle.der.specs use Reads, context_tag as ctx_tag };
 ghost { from Rattle.der.specs.Lemmas.Lengths use tlv_some };
-ghost { from Rattle.der.types use Boolean, Integer, Sequence };
+ghost { from Rattle.der.types use BitString, Boolean, Integer, Sequence };
+ghost { from Rattle.x509.specs.Lemmas.Names use other_unique, serial_same };
+ghost { from Rattle.der.specs use constructed as tag_constructed };
 
 /// The length of two parts one after the other, or an error if that is 2 ^ 32 or more
 fn sum(a: Length, b: Length) -> Result<Length>
@@ -400,6 +404,39 @@ impl<'a> Decode<'a> for SerialNumber<'a> {
             return Err(Error::new(ErrorKind::Value { tag: Tag::Integer }));
         }
         *reader = inner;
+        Ok(SerialNumber { value })
+    }
+}
+
+impl<'a> EncodeValue for SerialNumber<'a> {
+    ghost content = { specs.serial_value };
+
+    fn value_len(&self) -> Result<Length> {
+        self.value.value_len()
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        self.value.encode_value(out)
+    }
+}
+
+impl<'a> FixedTag for SerialNumber<'a> {
+    ghost the_tag = { Integer };
+
+    fn tag() -> Tag {
+        Tag::Integer
+    }
+}
+
+impl<'a> DecodeValue<'a> for SerialNumber<'a> {
+    ghost fits = { specs.serial_value_fits };
+    ghost unique = { λ a b _ _ same. serial_same a b same };
+
+    fn decode_value(content: &'a [u8]) -> Result<SerialNumber<'a>> {
+        let value = IntRef::decode_value(content)?;
+        if value.len() > 21 {
+            return Err(Error::new(ErrorKind::Value { tag: Tag::Integer }));
+        }
         Ok(SerialNumber { value })
     }
 }
@@ -802,5 +839,555 @@ impl<'a> Decode<'a> for BasicConstraints {
         fields.finish()?;
         *reader = outer;
         Ok(BasicConstraints { ca, path_len_constraint })
+    }
+}
+
+// ---- General names
+
+/// OtherName ::= SEQUENCE { type-id OBJECT IDENTIFIER, value [0] EXPLICIT ANY }
+#[derive(Clone, Drop)]
+pub struct OtherName<'a> {
+    pub type_id: ObjectIdentifier,
+    pub value: AnyRef<'a>,
+}
+
+impl<'a> EncodeValue for OtherName<'a> {
+    ghost content = { specs.other_content };
+
+    fn value_len(&self) -> Result<Length> {
+        sum(self.type_id.encoded_len()?, explicit_len(0, &self.value)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.type_id.encode(out);
+        let _ = encode_explicit(0, &self.value, out);
+    }
+}
+
+impl<'a> FixedTag for OtherName<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> DecodeValue<'a> for OtherName<'a> {
+    ghost fits = { specs.other_fits };
+    ghost unique = { other_unique };
+
+    fn decode_value(content: &'a [u8]) -> Result<OtherName<'a>> {
+        if content.len() > u32::MAX as usize {
+            return Err(Error::new(ErrorKind::Length { tag: Tag::Sequence }));
+        }
+        let mut reader = SliceReader::new(content)?;
+        let type_id = ObjectIdentifier::decode(&mut reader)?;
+        let value = match decode_explicit::<AnyRef>(&mut reader, 0)? {
+            Some(value) => value,
+            None => return Err(Error::new(ErrorKind::Value { tag: Tag::Sequence })),
+        };
+        reader.finish()?;
+        Ok(OtherName { type_id, value })
+    }
+}
+
+/// GeneralName ::= CHOICE, of which these are read and written. x400Address `[3]` and ediPartyName `[5]` are
+/// refused.
+#[derive(Drop)]
+pub enum GeneralName<'a> {
+    /// `[0] IMPLICIT OtherName`
+    OtherName(OtherName<'a>),
+    /// `[1] IMPLICIT IA5String`, an email address
+    Rfc822Name(Ia5StringRef<'a>),
+    /// `[2] IMPLICIT IA5String`, a host name
+    DnsName(Ia5StringRef<'a>),
+    /// `[4] EXPLICIT Name`
+    DirectoryName(Name<'a>),
+    /// `[6] IMPLICIT IA5String`
+    UniformResourceIdentifier(Ia5StringRef<'a>),
+    /// `[7] IMPLICIT OCTET STRING`, 4 bytes for IPv4 and 16 for IPv6 (and twice that in a name constraint)
+    IpAddress(OctetStringRef<'a>),
+    /// `[8] IMPLICIT OBJECT IDENTIFIER`
+    RegisteredId(ObjectIdentifier),
+}
+
+/// GeneralNames ::= SEQUENCE OF GeneralName
+pub type GeneralNames<'a> = Vec<GeneralName<'a>>;
+
+/// The value of the extension subjectAltName (2.5.29.17)
+pub type SubjectAltName<'a> = GeneralNames<'a>;
+
+/// The value of the extension issuerAltName (2.5.29.18)
+pub type IssuerAltName<'a> = GeneralNames<'a>;
+
+/// Which choice of GeneralName a tag is: 0 to 6 as in `GeneralName`, and 7 for one that isn't read
+fn kind_of(constructed: bool, number: u32) -> u8
+    ensures { result ≡ specs.kind_of constructed number }
+{
+    if constructed {
+        if number == 0 {
+            0
+        } else if number == 4 {
+            3
+        } else {
+            7
+        }
+    } else if number == 1 {
+        1
+    } else if number == 2 {
+        2
+    } else if number == 6 {
+        4
+    } else if number == 7 {
+        5
+    } else if number == 8 {
+        6
+    } else {
+        7
+    }
+}
+
+fn kind(tag: Tag) -> u8
+    ensures { result ≡ specs.gn_kind tag }
+{
+    match tag {
+        Tag::ContextSpecific { constructed, number } => kind_of(constructed, number.value()),
+        _ => 7,
+    }
+}
+
+impl<'a> Encode for GeneralName<'a> {
+    ghost encoding = { specs.gn_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        match self {
+            GeneralName::OtherName(name) => implicit_len(0, name),
+            GeneralName::Rfc822Name(name) => implicit_len(1, name),
+            GeneralName::DnsName(name) => implicit_len(2, name),
+            GeneralName::DirectoryName(name) => explicit_len(4, name),
+            GeneralName::UniformResourceIdentifier(name) => implicit_len(6, name),
+            GeneralName::IpAddress(name) => implicit_len(7, name),
+            GeneralName::RegisteredId(name) => implicit_len(8, name),
+        }
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        self.encoded_len()?;
+        match self {
+            GeneralName::OtherName(name) => encode_implicit(0, name, out),
+            GeneralName::Rfc822Name(name) => encode_implicit(1, name, out),
+            GeneralName::DnsName(name) => encode_implicit(2, name, out),
+            GeneralName::DirectoryName(name) => encode_explicit(4, name, out),
+            GeneralName::UniformResourceIdentifier(name) => encode_implicit(6, name, out),
+            GeneralName::IpAddress(name) => encode_implicit(7, name, out),
+            GeneralName::RegisteredId(name) => encode_implicit(8, name, out),
+        }
+    }
+}
+
+impl<'a> Decode<'a> for GeneralName<'a> {
+    ghost fits = { specs.gn_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some (specs.gn_tag it) (specs.gn_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<GeneralName<'a>> {
+        let mut outer = *reader;
+        let any = AnyRef::decode(&mut outer)?;
+        let content = any.value();
+        let name = match kind(any.tag()) {
+            0 => GeneralName::OtherName(OtherName::decode_value(content)?),
+            1 => GeneralName::Rfc822Name(Ia5StringRef::decode_value(content)?),
+            2 => GeneralName::DnsName(Ia5StringRef::decode_value(content)?),
+            3 => GeneralName::DirectoryName(Name::from_der(content)?),
+            4 => GeneralName::UniformResourceIdentifier(Ia5StringRef::decode_value(content)?),
+            5 => GeneralName::IpAddress(OctetStringRef::decode_value(content)?),
+            6 => GeneralName::RegisteredId(ObjectIdentifier::decode_value(content)?),
+            _ => return Err(Error::new(ErrorKind::TagUnexpected { expected: None, actual: any.tag() })),
+        };
+        *reader = outer;
+        Ok(name)
+    }
+}
+
+// ---- KeyUsage
+
+/// KeyUsage ::= BIT STRING { digitalSignature (0), nonRepudiation (1), keyEncipherment (2), dataEncipherment (3),
+/// keyAgreement (4), keyCertSign (5), cRLSign (6), encipherOnly (7), decipherOnly (8) }, the value of the extension
+/// 2.5.29.15. DER writes a named BIT STRING without the zero bits at its end, so the last bit is 1, or there are none.
+#[derive(Clone, Copy, Drop)]
+pub struct KeyUsage<'a> {
+    pub bits: BitStringRef<'a>,
+}
+
+/// Whether a BIT STRING is a list of the named bits of KeyUsage without zeros at its end
+fn named(bits: &BitStringRef) -> bool
+    ensures { result ≡ specs.named_ok bits.now }
+{
+    let bytes = bits.raw_bytes();
+    let unused = bits.unused_bits();
+    if bytes.len() == 0 {
+        unused == 0
+    } else if bytes.len() == 1 {
+        unused <= 7 && (bytes[0] >> unused) & 1 == 1
+    } else if bytes.len() == 2 {
+        unused == 7 && bytes[1] == 0x80
+    } else {
+        false
+    }
+}
+
+impl<'a> KeyUsage<'a> {
+    pub const DIGITAL_SIGNATURE: u8 = 0;
+    pub const NON_REPUDIATION: u8 = 1;
+    pub const KEY_ENCIPHERMENT: u8 = 2;
+    pub const DATA_ENCIPHERMENT: u8 = 3;
+    pub const KEY_AGREEMENT: u8 = 4;
+    pub const KEY_CERT_SIGN: u8 = 5;
+    pub const CRL_SIGN: u8 = 6;
+    pub const ENCIPHER_ONLY: u8 = 7;
+    pub const DECIPHER_ONLY: u8 = 8;
+
+    /// Whether the named bit is set, such as `KeyUsage::KEY_CERT_SIGN`
+    pub fn contains(&self, bit: u8) -> bool
+        ensures { result ≡ specs.key_bit self.now.bits bit }
+    {
+        let bytes = self.bits.raw_bytes();
+        let index = (bit / 8) as usize;
+        if index >= bytes.len() {
+            return false;
+        }
+        (bytes[index] >> (7 - bit % 8)) & 1 == 1
+    }
+}
+
+impl<'a> Encode for KeyUsage<'a> {
+    ghost encoding = { specs.key_usage_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        self.bits.encoded_len()
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        self.bits.encode(out)
+    }
+}
+
+impl<'a> Decode<'a> for KeyUsage<'a> {
+    ghost fits = { specs.key_usage_fits };
+    ghost small = { λ _ fits. fits.0.1 };
+    ghost some = { λ it _. tlv_some BitString (it.bits.0 ∷ it.bits.1) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<KeyUsage<'a>> {
+        let mut outer = *reader;
+        let bits = BitStringRef::decode(&mut outer)?;
+        if !named(&bits) {
+            return Err(Error::new(ErrorKind::Noncanonical { tag: Tag::BitString }));
+        }
+        *reader = outer;
+        Ok(KeyUsage { bits })
+    }
+}
+
+// ---- Finding an extension
+
+/// Whether two object identifiers have the same bytes
+fn same_id(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_id a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+impl<'a> TbsCertificate<'a> {
+    /// The extension whose extnID is `id`: `Ok(None)` if there is none, `Ok(Some(it))` if there is exactly one, and an
+    /// error if there are two or more, which RFC 5280 4.2 forbids.
+    pub fn get_extension(&self, id: &ObjectIdentifier) -> Result<Option<Extension<'a>>>
+        ensures none { result ≡ Ok None → specs.matching id.now (specs.listed self.now.extensions) ≡ [] }
+        ensures one { (it : _) → result ≡ Ok (Some it) → specs.matching id.now (specs.listed self.now.extensions) ≡ [ it ] }
+        ensures twice { (error : _) → result ≡ Err error → 2 ≤ length (specs.matching id.now (specs.listed self.now.extensions)) }
+    {
+        let list = match &self.extensions {
+            None => return Ok(None),
+            Some(list) => list,
+        };
+        let mut found: Option<Extension<'a>> = None;
+        for e in list {
+            if same_id(e.extn_id.as_bytes(), id.as_bytes()) {
+                if found.is_some() {
+                    return Err(Error::new(ErrorKind::Value { tag: Tag::Sequence }));
+                }
+                found = Some(e.clone());
+            }
+        }
+        Ok(found)
+    }
+}
+
+// ---- AuthorityKeyIdentifier
+
+/// Reads `[number] IMPLICIT T OPTIONAL`: it is absent exactly when the next bytes don't begin with its tag.
+fn read_implicit<'a, T: DecodeValue<'a> + FixedTag>(reader: &mut SliceReader<'a>, number: u32) -> Result<Option<T>>
+    ensures found {
+        (it : _) → result ≡ Ok it →
+        Reads (specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content)
+          (specs.implicit_fits number T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits) reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) →
+        specs.implicit_fits number T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits other →
+        specs.NotStart (ctx_tag (tag_constructed T-FixedTag.the_tag) number) rest →
+        reader.old ≡ specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) →
+        specs.implicit_fits number T-FixedTag.the_tag T-EncodeValue.content T-DecodeValue.fits other →
+        specs.NotStart (ctx_tag (tag_constructed T-FixedTag.the_tag) number) rest →
+        reader.old ≢ specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content other ++ rest)
+    }
+{
+    if context_tag(number, T::tag().is_constructed()).starts(reader.remaining()).is_none() {
+        return Ok(None);
+    }
+    match decode_implicit::<T>(reader, number)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(Error::new(ErrorKind::Value { tag: T::tag() })),
+    }
+}
+
+/// The length of `[number] IMPLICIT T OPTIONAL`
+fn implicit_optional_len<T: EncodeValue + FixedTag>(number: u32, value: &Option<T>) -> Result<Length>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        it.field-0 ≡ length (specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content value.now)
+    }
+    ensures error {
+        (error : _) → result ≡ Err error →
+        2 ^ 32 ≤ length (specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content value.now)
+    }
+{
+    match value {
+        None => Ok(Length::new(0)),
+        Some(value) => implicit_len(number, value),
+    }
+}
+
+/// Writes `[number] IMPLICIT T OPTIONAL`.
+fn write_implicit_optional<T: EncodeValue + FixedTag>(number: u32, value: &Option<T>, out: &mut Vec<u8>) -> Result<()>
+    ensures ok {
+        (it : _) → result ≡ Ok it →
+        out.new ≡ out.old ++ specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content value.now
+    }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old)
+        × (2 ^ 32 ≤ length (specs.implicit_optional number T-FixedTag.the_tag T-EncodeValue.content value.now))
+    }
+{
+    match value {
+        None => Ok(()),
+        Some(value) => encode_implicit(number, value, out),
+    }
+}
+
+/// Reads `[number] IMPLICIT GeneralNames OPTIONAL`: it is absent exactly when the next bytes don't begin with its tag.
+fn read_names<'a>(reader: &mut SliceReader<'a>, number: u32) -> Result<Option<Vec<GeneralName<'a>>>>
+    ensures found {
+        (it : _) → result ≡ Ok it → Reads (specs.names_optional number) (specs.names_fits number) reader.old it reader.new
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → specs.names_fits number other →
+        specs.NotStart (ctx_tag true number) rest → reader.old ≡ specs.names_optional number other ++ rest →
+        (it ≡ other) × (reader.new ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (reader.new ≡ reader.old) ×
+        ((other : _) (rest : List ℕ) → specs.names_fits number other → specs.NotStart (ctx_tag true number) rest →
+        reader.old ≢ specs.names_optional number other ++ rest)
+    }
+{
+    if context_tag(number, true).starts(reader.remaining()).is_none() {
+        return Ok(None);
+    }
+    let mut inner = *reader;
+    let sequence = match decode_implicit::<SequenceRef>(&mut inner, number)? {
+        Some(sequence) => sequence,
+        None => return Err(Error::new(ErrorKind::Value { tag: Tag::Sequence })),
+    };
+    let names = decode_items::<GeneralName>(sequence.as_bytes())?;
+    *reader = inner;
+    Ok(Some(names))
+}
+
+/// The length of `[number] IMPLICIT GeneralNames OPTIONAL`
+fn names_len(number: u32, names: &Option<Vec<GeneralName>>) -> Result<Length>
+    ensures ok { (it : _) → result ≡ Ok it → it.field-0 ≡ length (specs.names_optional number names.now) }
+    ensures error { (error : _) → result ≡ Err error → 2 ^ 32 ≤ length (specs.names_optional number names.now) }
+{
+    match names {
+        None => Ok(Length::new(0)),
+        Some(names) => tlv_len(context_tag(number, true), items_len(names)?),
+    }
+}
+
+/// Writes `[number] IMPLICIT GeneralNames OPTIONAL`.
+fn write_names(number: u32, names: &Option<Vec<GeneralName>>, out: &mut Vec<u8>) -> Result<()>
+    ensures ok { (it : _) → result ≡ Ok it → out.new ≡ out.old ++ specs.names_optional number names.now }
+    ensures error {
+        (error : _) → result ≡ Err error → (out.new ≡ out.old) × (2 ^ 32 ≤ length (specs.names_optional number names.now))
+    }
+{
+    match names {
+        None => Ok(()),
+        Some(names) => {
+            let size = items_len(names)?;
+            let tag = context_tag(number, true);
+            tlv_len(tag, size)?;
+            tag.write(out);
+            size.write(out);
+            encode_items(names, out);
+            Ok(())
+        }
+    }
+}
+
+/// AuthorityKeyIdentifier ::= SEQUENCE { keyIdentifier [0] KeyIdentifier OPTIONAL, authorityCertIssuer [1]
+/// GeneralNames OPTIONAL, authorityCertSerialNumber [2] CertificateSerialNumber OPTIONAL }, the value of the extension
+/// 2.5.29.35, with IMPLICIT tags
+#[derive(Drop)]
+pub struct AuthorityKeyIdentifier<'a> {
+    pub key_identifier: Option<OctetStringRef<'a>>,
+    pub authority_cert_issuer: Option<GeneralNames<'a>>,
+    pub authority_cert_serial_number: Option<SerialNumber<'a>>,
+}
+
+impl<'a> EncodeValue for AuthorityKeyIdentifier<'a> {
+    ghost content = { specs.aki_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let total = implicit_optional_len(0, &self.key_identifier)?;
+        let total = sum(total, names_len(1, &self.authority_cert_issuer)?)?;
+        sum(total, implicit_optional_len(2, &self.authority_cert_serial_number)?)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = write_implicit_optional(0, &self.key_identifier, out);
+        let _ = write_names(1, &self.authority_cert_issuer, out);
+        let _ = write_implicit_optional(2, &self.authority_cert_serial_number, out);
+    }
+}
+
+impl<'a> FixedTag for AuthorityKeyIdentifier<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for AuthorityKeyIdentifier<'a> {
+    ghost encoding = { specs.aki_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for AuthorityKeyIdentifier<'a> {
+    ghost fits = { specs.aki_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.aki_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<AuthorityKeyIdentifier<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let key_identifier = read_implicit::<OctetStringRef>(&mut fields, 0)?;
+        let authority_cert_issuer = read_names(&mut fields, 1)?;
+        let authority_cert_serial_number = read_implicit::<SerialNumber>(&mut fields, 2)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(AuthorityKeyIdentifier { key_identifier, authority_cert_issuer, authority_cert_serial_number })
+    }
+}
+
+// ---- AuthorityInfoAccess
+
+/// AccessDescription ::= SEQUENCE { accessMethod OBJECT IDENTIFIER, accessLocation GeneralName }
+#[derive(Drop)]
+pub struct AccessDescription<'a> {
+    pub access_method: ObjectIdentifier,
+    pub access_location: GeneralName<'a>,
+}
+
+/// AuthorityInfoAccessSyntax ::= SEQUENCE SIZE (1..MAX) OF AccessDescription, the value of the extension
+/// 1.3.6.1.5.5.7.1.1
+pub type AuthorityInfoAccessSyntax<'a> = Vec<AccessDescription<'a>>;
+
+/// SubjectInfoAccessSyntax, of the extension 1.3.6.1.5.5.7.1.11, has the same form.
+pub type SubjectInfoAccessSyntax<'a> = Vec<AccessDescription<'a>>;
+
+impl<'a> EncodeValue for AccessDescription<'a> {
+    ghost content = { specs.ad_content };
+
+    fn value_len(&self) -> Result<Length> {
+        let method = self.access_method.encoded_len()?;
+        let location = self.access_location.encoded_len()?;
+        sum(method, location)
+    }
+
+    fn encode_value(&self, out: &mut Vec<u8>) {
+        let _ = self.access_method.encode(out);
+        let _ = self.access_location.encode(out);
+    }
+}
+
+impl<'a> FixedTag for AccessDescription<'a> {
+    ghost the_tag = { Sequence };
+
+    fn tag() -> Tag {
+        Tag::Sequence
+    }
+}
+
+impl<'a> Encode for AccessDescription<'a> {
+    ghost encoding = { specs.ad_encoding };
+
+    fn encoded_len(&self) -> Result<Length> {
+        der::encoded_len_fixed(self)
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        der::encode_fixed(self, out)
+    }
+}
+
+impl<'a> Decode<'a> for AccessDescription<'a> {
+    ghost fits = { specs.ad_fits };
+    ghost small = { λ _ fits. fits.1 };
+    ghost some = { λ it _. tlv_some Sequence (specs.ad_content it) };
+
+    fn decode(reader: &mut SliceReader<'a>) -> Result<AccessDescription<'a>> {
+        let mut outer = *reader;
+        let sequence = SequenceRef::decode(&mut outer)?;
+        let mut fields = sequence.reader()?;
+        let access_method = ObjectIdentifier::decode(&mut fields)?;
+        let access_location = GeneralName::decode(&mut fields)?;
+        fields.finish()?;
+        *reader = outer;
+        Ok(AccessDescription { access_method, access_location })
     }
 }

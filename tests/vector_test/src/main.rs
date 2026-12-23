@@ -6,12 +6,14 @@
 //
 // Where the line has a value, this library must read the same one, and give back the same encoding. Where it has an
 // error, this library must refuse the input too, and the kinds of error are counted. Where it says `!X690`, the input
-// isn't DER, and this library must refuse it.
+// isn't DER, and this library must refuse it, and where it says `!Unread`, the input holds a kind of GeneralName that
+// this library doesn't read, and it must refuse it too.
 
 use der::{Decode, Encode, Error, ErrorKind};
 use x509::{
-    AttributeTypeAndValue, BasicConstraints, Certificate, ExtendedKeyUsage, Extension, Name, SerialNumber,
-    SubjectKeyIdentifier, TbsCertificate, Time, Validity,
+    AttributeTypeAndValue, AuthorityInfoAccessSyntax, AuthorityKeyIdentifier, BasicConstraints, Certificate,
+    ExtendedKeyUsage, Extension, GeneralName, KeyUsage, Name, SerialNumber, SubjectAltName, SubjectKeyIdentifier,
+    TbsCertificate, Time, Validity,
 };
 
 fn value(digit: u8) -> u8 {
@@ -87,6 +89,11 @@ fn read(name: &str, input: &[u8]) -> String {
         "basic" => answer::<BasicConstraints>(input),
         "eku" => answer::<ExtendedKeyUsage>(input),
         "ski" => answer::<SubjectKeyIdentifier>(input),
+        "gn" => answer::<GeneralName>(input),
+        "san" => answer::<SubjectAltName>(input),
+        "ku" => answer::<KeyUsage>(input),
+        "aki" => answer::<AuthorityKeyIdentifier>(input),
+        "aia" => answer::<AuthorityInfoAccessSyntax>(input),
         "tbs" => answer::<TbsCertificate>(input),
         "cert" => answer::<Certificate>(input),
         _ => format!("no type {}", name),
@@ -129,7 +136,7 @@ fn main() {
             found != expected
         } else if found.starts_with('!') {
             refusals += 1;
-            if expected != "!X690" && found != expected {
+            if expected != "!X690" && expected != "!Unread" && found != expected {
                 other_kind += 1;
                 if verbose {
                     println!("KIND {} {} {} {}", name, found, expected, input);

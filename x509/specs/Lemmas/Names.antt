@@ -1,0 +1,33 @@
+-- Copyright 2026 The x509-cert-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- No two OtherNames have one content.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use true
+from Rattle.der.specs use context_tag, explicit_encoding, tlv
+from Rattle.der.specs.Lemmas.Lengths use tlv_unique
+from Rattle.der.types use Tag
+from Rattle.spki.specs use any_encoding
+from Rattle.spki.specs.Lemmas use any_unique, oid_unique
+from Rattle.x509.specs use other_content, other_fits
+from Rattle.x509.types use OtherName-Type, SerialNumber
+from native.List use length
+from std.List use List, [], append-nil, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub other_unique : (a b : OtherName-Type) → other_fits a → other_fits b → other_content a ≡ other_content b → a ≡ b
+other_unique a b fa fb same =
+    let ea = explicit_encoding 0 any_encoding a.value in
+    let eb = explicit_encoding 0 any_encoding b.value in
+    let parts = oid_unique a.type_id b.type_id ea eb fa.0 fb.0 same in
+    let ids = parts.0 in
+    let inner = tlv_unique (context_tag true 0) (any_encoding a.value) (any_encoding b.value) [] [] fa.1.1 fb.1.1
+      (append-nil ea ∙ parts.1 ∙ sym (append-nil eb)) in
+    let values = any_unique a.value b.value [] [] fa.1 fb.1
+      (append-nil (any_encoding a.value) ∙ inner.0 ∙ sym (append-nil (any_encoding b.value))) in
+    let v = values.0 in
+    cc (ids, v)
+
+pub serial_same : (a b : SerialNumber) → a.value ≡ b.value → a ≡ b
+serial_same a b same = cc same

@@ -7,4 +7,25 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.x509.specs.Lemmas.Defaults use false_absent, plain_extension
 
+from Rattle.x509.specs.Lemmas.Unique use tbs_inside
+from Rattle.der.specs use identifier, length_bytes
+from Rattle.der.types use Sequence
+from Rattle.x509.specs use certificate_content
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.spki.specs use algorithm_encoding
+from Rattle.x509.specs use full_bits_encoding
+use Rattle.example.crate.needs as needs
+
 pub ruleset default_tactic = (auto, false_absent, plain_extension)
+
+
+-- The bytes that `to_der` of the TbsCertificate gives are those inside the certificate's.
+pub signed_part-returns-clause-ok {𝓁} : needs.signed_part-returns-clause-ok-goal {𝓁}
+signed_part-returns-clause-ok known it is =
+    let c = known.args.certificate.now in
+    let written = (known.to_der.ensures.ok it is).0 in
+    (identifier Sequence ++ length_bytes (length (certificate_content c)),
+      tbs_inside c ∙ ap (λ t. (identifier Sequence ++ length_bytes (length (certificate_content c)))
+        ++ (t ++ (algorithm_encoding c.signature_algorithm ++ full_bits_encoding c.signature))) (sym written))
