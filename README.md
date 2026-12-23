@@ -73,6 +73,8 @@
 > [pem-rattle](https://github.com/jiayaoqijia/pem-rattle) reads. The [whole list](#what-is-missing) is below.
 > **Limits:** lengths of 32 bits, as in `der`; object identifiers of at most 39 bytes, as in `const-oid`.
 > **Timing:** a certificate is public data, and nothing here tries to hide it.
+> **Growth:** measured, not proved: for each construct tried, reading and writing take time in proportion to the
+> input, about twice as long for twice the input. The [table](#growth) has the ratios.
 > **Speed:** faster than the crate in each of the six operations measured, by 1.3 to 3.2 times. The crate's types own
 > their bytes and these borrow them, so this isn't like for like.
 
@@ -142,7 +144,9 @@ The Rust crate is widely used. On 23 December 2026, crates.io counted 85.7 milli
   `SubjectAltName`, `IssuerAltName` and `AuthorityInfoAccessSyntax` with their `GeneralName`s.
 - **GeneralName,** the name that HTTPS matches a host against: otherName, rfc822Name, dNSName, directoryName, URI,
   iPAddress and registeredID, each under its own tag, IMPLICIT or, for directoryName, EXPLICIT. The IA5 strings are
-  checked to be IA5.
+  checked to be IA5. A dNSName comes as it stands in the certificate, NUL bytes and wildcards included: matching it
+  against a host is up to you, and [rustls-webpki-rattle](https://github.com/jiayaoqijia/rustls-webpki-rattle) has a
+  proved comparison.
 - **KeyUsage** as a named BIT STRING: DER leaves no zero bit at its end, so `03 02 07 80` is digitalSignature and
   `03 02 00 80` is refused. `contains(KeyUsage::KEY_CERT_SIGN)` asks for one bit.
 - **One extension of a type:** `TbsCertificate::get_extension(oid)` is `None`, the one extension, or an error when
@@ -399,7 +403,10 @@ The profile of RFC 5280 that says which to use for which year is up to the write
   InhibitAnyPolicy, SubjectDirectoryAttributes and the others of `x509_cert::ext::pkix` that aren't listed above.
   Their values can be read as `extn_value` bytes, and parsed with `der`.
 - The GeneralNames x400Address and ediPartyName.
-- What the extensions mean: nothing here matches a host name against a dNSName or applies a KeyUsage.
+- What the extensions mean: nothing here matches a host name against a dNSName or applies a KeyUsage. A dNSName is
+  given as it stands in the certificate, NUL bytes and wildcards such as `*.example.test` included, and comparing it
+  with a host is up to the caller; [rustls-webpki-rattle](https://github.com/jiayaoqijia/rustls-webpki-rattle) has a
+  proved comparison.
 - The owned types and the profiles (`Rfc5280`, `Raw`) of the crate, and its accessor methods; here the fields are
   public.
 - Certificate requests (PKCS #10), CRLs, the `builder` that signs, `load_pem_chain`, and `hash`.
@@ -459,6 +466,7 @@ help with the language and its proofs, so install them too.
 | [`tests/oracle`](tests/oracle) | A Rust program that writes what the Rust crate gives |
 | [`tests/vector_test`](tests/vector_test) | The proved program that compares |
 | [`bench`](bench) | The benchmarks, here and in Rust |
+| [`bench/growth`](bench/growth) | How the time grows with the input |
 | [`licenses`](licenses) | The licenses of `x509-cert`, `der`, `const-oid` and `spki` |
 
 ## Tests
@@ -555,6 +563,33 @@ The crate's `Certificate` owns its parts and copies them when it reads, and this
 part of the difference is that and not the code.
 
 `cargo run --release --manifest-path bench/rust/Cargo.toml` and `bazel run //bench` time the same operations.
+
+### Growth
+
+A certificate comes from strangers, so the time to read one should grow with its length and no faster. Each input
+below is n copies of one small piece, read and written at n, 2n and 4n. The ratios are those of each doubling: near 2
+is a time in proportion to the input, and near 4 would be its square. None is above 2.22. `bazel run //bench/growth`
+prints the table, and the pkcs8 rows come from the same program built in
+[der-rattle](https://github.com/jiayaoqijia/der-rattle/tree/af9d8a0), where `pkcs8` is.
+
+| Input | n | bytes for n | read n / 2n / 4n, µs | ratios | write n / 2n / 4n, µs | ratios |
+|:--|--:|--:|--:|--:|--:|--:|
+| extensions in a list | 50,000 | 650,005 | 2,562 / 5,210 / 11,133 | 2.03, 2.13 | 1,085 / 2,380 / 4,861 | 2.19, 2.04 |
+| dNSNames in a SubjectAltName | 50,000 | 1,200,005 | 2,006 / 4,299 / 8,308 | 2.14, 1.93 | 1,357 / 2,877 / 6,249 | 2.12, 2.17 |
+| attributes in one RDN, a SET OF in DER's order | 50,000 | 650,010 | 3,549 / 6,764 / 14,656 | 1.90, 2.16 | 2,771 / 5,065 / 11,262 | 1.82, 2.22 |
+| RDNs in a Name | 200,000 | 3,000,005 | 28,917 / 59,668 / 123,992 | 2.06, 2.07 | 23,697 / 48,896 / 98,548 | 2.06, 2.01 |
+| SEQUENCEs nested in an attribute's `AnyRef` value | 200,000 | 983,427 | 0.1 / 0.1 / 0.1 | 1.02, 1.01 | 73 / 158 / 338 | 2.16, 2.13 |
+| spki: SEQUENCEs nested in the parameters | 200,000 | 983,431 | 0.1 / 0.1 / 0.1 | 1.03, 1.03 | 75 / 158 / 338 | 2.12, 2.13 |
+| spki: bytes of the key | 1,000,000 | 1,000,018 | 0.0 / 0.0 / 0.1 | 1.00, 1.05 | 79 / 161 / 336 | 2.03, 2.08 |
+| der: bytes of an OID, refused past 39; written as `AnyRef` | 1,000,000 | 1,000,005 | 0.0 / 0.0 / 0.0 | 0.85, 1.02 | 77 / 159 / 334 | 2.06, 2.09 |
+| pkcs8: bytes of the private key | 1,000,000 | 1,000,020 | 0.1 / 0.1 / 0.1 | 0.99, 1.01 | 79 / 160 / 335 | 2.01, 2.09 |
+| pkcs8: SEQUENCEs nested in the parameters | 200,000 | 983,433 | 0.1 / 0.1 / 0.1 | 1.05, 0.95 | 76 / 160 / 335 | 2.09, 2.09 |
+
+An `AnyRef`, a key and the bytes of a refused OID are read without looking inside, so reading them takes the same time
+at every length, and writing them is a copy. A SET OF is checked to be in DER's order by comparing each element with
+the one before it, so that is in proportion too. Each time is the least of 21 runs, on the busy machine of the table
+above. A second run, in a fresh clone, gave ratios from 1.00 to 2.18 but for one pair, writing dNSNames, at 3.82 and
+then 1.26: 4.83 for four times the input, so the load of the machine and not the code.
 
 ## FAQ
 
