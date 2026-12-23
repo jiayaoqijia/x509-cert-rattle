@@ -62,6 +62,7 @@ A program of yours that uses the library needs its own build, and gets its own p
 | Is memory bounded by the input? | **Written so.** No function calls itself, and a reader allocates at most the length of its input. Not a claim of the proofs |
 | Does a call take the same time for every input? | **Not tried.** A certificate is public data |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |
+| Does the time grow faster than the input? | **Measured.** No: for every construct tried, twice the input takes about twice the time. [Growth](README.md#growth) |
 | Can a program run out of memory or stack? | Nothing. Either one ends the program, and the theorem allows that |
 
 ## What the proofs rest on
